@@ -1,0 +1,112 @@
+name: Runner
+options:
+  bundleIdPrefix: com.wycstudios
+  deploymentTarget:
+    iOS: "18.0"
+  xcodeVersion: "26.3"
+
+packages:
+  Ghostty:
+    url: https://github.com/Lakr233/libghostty-spm
+    exactVersion: 2.2.2026102101
+  Sodium:
+    url: https://github.com/jedisct1/swift-sodium
+    revision: cfd195c76882aa9b997560ca7cb95d72fbf5db00
+
+configFiles:
+  Debug: Signing.xcconfig
+  Release: Signing.xcconfig
+
+settings:
+  base:
+    MARKETING_VERSION: "0.1.0"
+    # The upload script overrides this number for TestFlight.
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "6.0"
+
+targets:
+  Runner:
+    type: application
+    platform: iOS
+    sources:
+      - path: Runner
+    dependencies:
+      - package: Ghostty
+        product: GhosttyTerminal
+      - package: Sodium
+        product: Clibsodium
+    info:
+      path: Runner/Info.plist
+      properties:
+        CFBundleDisplayName: Runner
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleURLTypes:
+          - CFBundleURLName: com.wycstudios.runner.ios.pair
+            CFBundleURLSchemes:
+              - runner
+        NSCameraUsageDescription: Runner uses the camera to scan pairing QR codes from your computer.
+        NSLocalNetworkUsageDescription: Runner connects directly to your computers on the local network.
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+          UIImageName: LaunchMark
+          UIImageRespectsSafeAreaInsets: false
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+          NSExceptionDomains:
+            ts.net:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIAppFonts:
+          - JetBrainsMono-Regular.ttf
+          - JetBrainsMono-Bold.ttf
+          - JetBrainsMono-Italic.ttf
+          - JetBrainsMono-BoldItalic.ttf
+    entitlements:
+      path: Runner/Runner.entitlements
+      properties:
+        com.apple.developer.user-fonts:
+          - app-usage
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.wycstudios.runner.ios
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+
+  RunnerTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: RunnerTests
+        excludes:
+          - Fixtures
+      - path: RunnerTests/Fixtures
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - target: Runner
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.wycstudios.runner.ios.tests
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Runner.app/Runner
+        BUNDLE_LOADER: $(TEST_HOST)
+
+schemes:
+  Runner:
+    build:
+      targets:
+        Runner: all
+        RunnerTests: [test]
+    test:
+      targets:
+        - RunnerTests
+      gatherCoverageData: true
