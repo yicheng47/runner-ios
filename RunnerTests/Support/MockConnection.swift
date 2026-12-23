@@ -117,7 +117,7 @@ actor MockConnection: CompanionConnection {
             let welcome = Companion.Welcome(version: 1, name: "", runnerVersion: "0.18.0", platform: "macos", features: features)
             if secret != nil {
                 let key = MockData.publicKey(for: HostID(rawValue: fingerprint)) ?? Data(0..<32)
-                await deliver(.paired(PairedComputer(privateKey: Data(repeating: 1, count: 32), publicKey: key, name: "", pairedAt: Date()), welcome))
+                await deliver(.paired(PairedComputer(privateKey: pairing?.privateKey ?? Data(repeating: 1, count: 32), publicKey: key, name: "", pairedAt: pairing?.pairedAt ?? Date()), welcome))
                 guard !stopped, token == generation else { return }
             }
             await deliver(.state(.connected))
