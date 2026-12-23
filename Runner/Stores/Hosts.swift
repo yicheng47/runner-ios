@@ -2446,16 +2446,28 @@ final class Hosts {
     }
     func session(_ id: SessionID) -> DemoSession? { sessions.first { $0.id == id } }
     func canAct(on id: HostID) -> Bool { active && computer(id)?.state == .connected }
+    func pendingQuestions(for id: MissionID) -> [PendingMissionQuestion] {
+        computer(id.host)?.pendingQuestions(for: id.local) ?? []
+    }
     func openQuestion(for id: MissionID) -> DemoQuestion? {
-        guard let host = computer(id.host),
-              let mission = host.mission(id.local),
-              let ask = mission.asks.first else { return nil }
+        guard let first = pendingQuestions(for: id).first else { return nil }
         return DemoQuestion(
-            id: InteractionID(host: id.host, local: ask.question),
+            id: first.question,
             missionID: id,
-            slotID: SlotID(host: id.host, local: mission.id + "-" + ask.from),
-            text: ask.prompt,
-            choices: ask.choices ?? [],
+            slotID: SlotID(host: id.host, local: id.local + "-" + (first.sender ?? "")),
+            text: first.prompt,
+            choices: first.choices,
+            answer: nil
+        )
+    }
+    func openFreeQuestion(for id: MissionID) -> DemoQuestion? {
+        guard let first = pendingQuestions(for: id).first(where: \.isFreeText) else { return nil }
+        return DemoQuestion(
+            id: first.question,
+            missionID: id,
+            slotID: SlotID(host: id.host, local: id.local + "-" + (first.sender ?? "")),
+            text: first.prompt,
+            choices: [],
             answer: nil
         )
     }
@@ -2469,11 +2481,23 @@ final class Hosts {
         return missions.count + sessions.filter { $0.kind != .agent && $0.state.needsYou }.count
     }
     func answer(_ id: InteractionID, choice: String) async -> Bool {
-        guard canAct(on: id.host), let question = questions.first(where: { $0.id == id }),
-              computer(id.host)?.features.contains("answer") == true, computer(id.host)?.missionStopped(question.missionID.local) == false,
-              computer(id.host)?.actingOnMission.contains(question.missionID.local) == false,
-              computer(id.host)?.archivingMissions.contains(question.missionID.local) == false else { return false }
-        return await computer(id.host)?.answer(mission: question.missionID.local, question: id.local, text: choice) ?? false
+        guard canAct(on: id.host), let host = computer(id.host),
+              host.features.contains("answer") else { return false }
+        guard let missionLocal = (host.overview?.missions ?? []).first(where: { mission in
+            host.pendingQuestions(for: mission.id).contains { $0.question == id }
+        })?.id,
+              !host.missionStopped(missionLocal),
+              !host.actingOnMission.contains(missionLocal),
+              !host.archivingMissions.contains(missionLocal) else { return false }
+        return await host.answer(mission: missionLocal, question: id.local, text: choice)
+    }
+    func dismissQuestion(_ id: InteractionID, in mission: MissionID) async -> Bool {
+        guard canAct(on: id.host), let host = computer(id.host) else { return false }
+        return await host.dismissQuestion(mission: mission.local, question: id.local)
+    }
+    func reopenQuestion(_ id: InteractionID, in mission: MissionID) async -> Bool {
+        guard canAct(on: id.host), let host = computer(id.host) else { return false }
+        return await host.reopenQuestion(mission: mission.local, question: id.local)
     }
     func post(to id: MissionID, text: String, recipient: SlotID?) async -> Bool {
         let content = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2831,25 +2855,17 @@ final class Hosts {
         signal: String,
         payload: JSONValue,
         defaultSender: String?,
-        defaultTarget: String?
+        defaultTarget: String?,
+        allowLegacyMissionGoal: Bool = true
     ) -> (text: String, kind: String?, sender: String?, target: String?) {
         guard !payload.isEmptySignalPayload else { return (signal, "SIGNAL", defaultSender, defaultTarget) }
         switch signal {
-        case "mission_goal":
+        case "mission_goal" where allowLegacyMissionGoal:
             if let text = payload.nonEmptyString("text") { return (text, nil, "you", nil) }
-        case "human_said":
-            if let text = payload.nonEmptyString("text") {
-                return (text, nil, "you", payload.targetString(via: feedTarget) ?? defaultTarget)
-            }
         case "feedEntryTooLarge":
             if let message = payload.nonEmptyString("message") { return (message, "SIGNAL", defaultSender, nil) }
         case "mission_warning":
             if let message = payload.nonEmptyString("message") { return ("Warning: \(message)", "SIGNAL", defaultSender, nil) }
-        case "ask_lead":
-            if let question = payload.nonEmptyString("question") {
-                let text = payload.nonEmptyString("context").map { "ask_lead: \(question) — \($0)" } ?? "ask_lead: \(question)"
-                return (text, "SIGNAL", defaultSender, defaultTarget)
-            }
         case "mission_start":
             if let title = payload.nonEmptyString("title") { return ("Mission started: \(title)", "SIGNAL", defaultSender, nil) }
             if let summary = payload.signalSummary { return ("Mission started (\(summary))", "SIGNAL", defaultSender, nil) }
@@ -2893,18 +2909,6 @@ private extension JSONValue {
         guard case .object(let fields) = self, case .string(let value) = fields[key],
               !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return value
-    }
-    func targetString(via normalize: (String?) -> String?) -> String? {
-        guard case .object(let fields) = self, let target = fields["target"] else { return nil }
-        switch target {
-        case .string(let value): return normalize(value)
-        case .array(let items):
-            for item in items {
-                if case .string(let value) = item, let target = normalize(value) { return target }
-            }
-            return nil
-        default: return nil
-        }
     }
     var isEmptySignalPayload: Bool { signalSummary == nil }
     var signalSummary: String? {

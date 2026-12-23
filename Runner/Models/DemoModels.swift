@@ -192,11 +192,83 @@ struct DemoFeedEvent: Identifiable, Equatable, Sendable {
     var ask: DemoFeedAsk? = nil
 }
 
+enum DemoFeedAskOutcome: Equatable, Sendable {
+    case answered(choice: String, note: String? = nil)
+    case dismissed
+    case withdrawn(reason: String)
+    case replaced(replacement: String, reason: String)
+    case unknown
+
+    static func formatAnswerText(choice: String, note: String?) -> String {
+        if let trimmed = note?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+            return "\(choice) — \(trimmed)"
+        }
+        return choice
+    }
+
+    var answerChoice: String? {
+        if case .answered(let choice, _) = self { return choice }
+        return nil
+    }
+
+    var formattedAnswer: String? {
+        if case .answered(let choice, let note) = self {
+            return Self.formatAnswerText(choice: choice, note: note)
+        }
+        return nil
+    }
+}
+
 struct DemoFeedAsk: Equatable, Sendable {
     let question: InteractionID
     let choices: [String]
-    let open: Bool
-    let answer: String?
+    var open: Bool
+    var outcome: DemoFeedAskOutcome? = nil
+    var isPartial: Bool = false
+
+    init(
+        question: InteractionID,
+        choices: [String],
+        open: Bool,
+        outcome: DemoFeedAskOutcome? = nil,
+        isPartial: Bool = false
+    ) {
+        self.question = question
+        self.choices = choices
+        self.open = open
+        self.outcome = outcome
+        self.isPartial = isPartial
+    }
+
+    init(
+        question: InteractionID,
+        choices: [String],
+        open: Bool,
+        answer: String?
+    ) {
+        self.question = question
+        self.choices = choices
+        self.open = open
+        self.outcome = answer.map { .answered(choice: $0, note: nil) }
+        self.isPartial = false
+    }
+
+    var answerChoice: String? { outcome?.answerChoice }
+    var answer: String? { outcome?.formattedAnswer }
+}
+
+struct PendingMissionQuestion: Identifiable, Equatable, Sendable {
+    let question: InteractionID
+    let missionID: MissionID
+    let feedEventID: FeedID?
+    let sender: String?
+    let prompt: String
+    let choices: [String]
+    let time: String?
+
+    var id: InteractionID { question }
+    var isOffPage: Bool { feedEventID == nil }
+    var isFreeText: Bool { choices.isEmpty }
 }
 
 enum InboxSection: String, CaseIterable, Sendable {

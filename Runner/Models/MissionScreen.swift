@@ -8,8 +8,12 @@ struct MissionHeader: Equatable {
     let glyph: StatusGlyphKind?
     let otherNeedsYou: Bool
     let stopped: Bool
+    var pendingAskCount: Int = 0
     var dimmed: Bool { stopped && glyph != .error && glyph != .interrupted }
     var accessibilityState: String {
+        if pendingAskCount >= 2 && glyph != .error {
+            return "\(pendingAskCount) pending questions"
+        }
         if let glyph { return glyph.rollupAccessibilityLabel }
         return stopped ? "Stopped" : ""
     }
@@ -38,6 +42,8 @@ struct MissionViewRow: Identifiable {
         let mission = mission(id), members = mission?.members ?? []
         let selected = members.first { $0.session == session }
         let stopped = selected.map { sessionStopped($0.session) } ?? missionStopped(id)
+        let missionIsStopped = missionStopped(id)
+        let pendingCount = missionIsStopped ? 0 : pendingQuestions(for: id).count
         let needs = members.filter { !sessionStopped($0.session) && overview?.sessions[$0.session]?.status.effective == .needsYou }
         let glyph: StatusGlyphKind?
         if let selected {
@@ -47,8 +53,13 @@ struct MissionViewRow: Identifiable {
         } else {
             glyph = stopped ? .stopped : nil
         }
-        return MissionHeader(viewName: selected.map { "@" + $0.handle } ?? "Feed", glyph: glyph,
-            otherNeedsYou: (selected != nil && !missionStopped(id) && mission?.asks.isEmpty == false) || needs.contains { $0.session != session }, stopped: stopped)
+        return MissionHeader(
+            viewName: selected.map { "@" + $0.handle } ?? "Feed",
+            glyph: glyph,
+            otherNeedsYou: (selected != nil && !missionIsStopped && pendingCount > 0) || needs.contains { $0.session != session },
+            stopped: stopped,
+            pendingAskCount: pendingCount
+        )
     }
     func missionAgentState(_ session: String) -> String {
         switch statusGlyph(forSession: session, includeUnread: false) {
@@ -62,8 +73,15 @@ struct MissionViewRow: Identifiable {
     }
     func missionFeedDetail(_ id: String) -> String {
         let members = mission(id)?.members ?? []
-        let count = members.filter { member in !sessionStopped(member.session) && (overview?.sessions[member.session]?.status.effective == .needsYou || mission(id)?.asks.contains { $0.from == member.handle } == true) }.count
-        return "\(members.count) \(members.count == 1 ? "agent" : "agents")" + (count == 0 ? "" : " · \(count) \(count == 1 ? "needs" : "need") you")
+        let agentSummary = "\(members.count) \(members.count == 1 ? "agent" : "agents")"
+        let pendingCount = missionStopped(id) ? 0 : pendingQuestions(for: id).count
+        if pendingCount > 0 {
+            return "\(agentSummary) · \(pendingCount) pending \(pendingCount == 1 ? "question" : "questions")"
+        }
+        let count = members.filter { member in
+            !sessionStopped(member.session) && overview?.sessions[member.session]?.status.effective == .needsYou
+        }.count
+        return agentSummary + (count == 0 ? "" : " · \(count) \(count == 1 ? "needs" : "need") you")
     }
     func missionMenu(_ id: String, session: String? = nil) -> [[MissionAction]] {
         var groups: [[MissionAction]] = []
@@ -85,14 +103,15 @@ struct MissionViewRow: Identifiable {
     var answer = ""
 
     func freeQuestion(in store: Hosts, mission: MissionID) -> DemoQuestion? {
-        guard let host = store.computer(mission.host), (host.state == .connected && !host.features.isEmpty ? host.features : host.lastFeatures).contains("answer"),
-              let question = store.openQuestion(for: mission), question.choices.isEmpty else { return nil }
+        guard let host = store.computer(mission.host),
+              host.activeFeatures.contains("answer"),
+              let question = store.openFreeQuestion(for: mission) else { return nil }
         return question
     }
     func canSend(in store: Hosts, mission: MissionID) -> Bool {
         guard let host = store.computer(mission.host), store.canAct(on: mission.host), !host.missionStopped(mission.local), !host.actingOnMission.contains(mission.local), !host.archivingMissions.contains(mission.local) else { return false }
         if let question = freeQuestion(in: store, mission: mission) {
-            return host.features.contains("answer") && !host.answering.contains(question.id.local) && !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return host.features.contains("answer") && !host.isMutatingQuestion(question.id.local) && !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
         return host.features.contains("post") && !host.posting.contains(mission.local) && !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -122,14 +141,28 @@ final class MissionFeedProjection {
     private(set) var events: [DemoFeedEvent] = []
     private(set) var openAsks: [DemoFeedEvent] = []
     private(set) var openAskIDs: [FeedID] = []
+    private(set) var pendingQuestions: [PendingMissionQuestion] = []
     private(set) var hasEarlier = false
+    @ObservationIgnored private(set) var askEventIDs: [String: FeedID] = [:]
     @ObservationIgnored private(set) var rebuildCount = 0
     @ObservationIgnored private(set) var version: UInt64 = 0
     @ObservationIgnored private(set) var fullRebuildVersion: UInt64 = 0
     @ObservationIgnored var cacheKey: HostStore.FeedProjectionKey?
 
-    func update(events next: [DemoFeedEvent]) {
+    func eventID(forQuestion question: String) -> FeedID? {
+        askEventIDs[question]
+    }
+
+    func update(
+        events next: [DemoFeedEvent],
+        pendingQuestions nextPending: [PendingMissionQuestion] = [],
+        askEventIDs nextAskEventIDs: [String: FeedID] = [:]
+    ) {
         rebuildCount += 1
+        askEventIDs = nextAskEventIDs
+        if pendingQuestions != nextPending {
+            pendingQuestions = nextPending
+        }
         if events != next {
             events = next
             version &+= 1
@@ -159,6 +192,118 @@ final class MissionFeedProjection {
         if hasEarlier != next {
             hasEarlier = next
         }
+    }
+}
+
+enum MissionAskScrollPosition: Equatable, Sendable {
+    case above
+    case visible
+    case below
+}
+
+struct MissionPendingBarState: Equatable, Sendable {
+    var selectedQuestionID: InteractionID?
+    var reviewingQuestionID: InteractionID?
+
+    func isVisible(
+        pendingQuestions: [PendingMissionQuestion],
+        visibleAsks: Set<FeedID>,
+        stopped: Bool
+    ) -> Bool {
+        guard !stopped, !pendingQuestions.isEmpty else { return false }
+        return pendingQuestions.contains { question in
+            guard let feedID = question.feedEventID else { return true }
+            return !visibleAsks.contains(feedID)
+        }
+    }
+
+    func currentIndex(
+        in pendingQuestions: [PendingMissionQuestion],
+        visibleAsks: Set<FeedID>
+    ) -> Int? {
+        guard !pendingQuestions.isEmpty else { return nil }
+        if let selectedQuestionID,
+           let index = pendingQuestions.firstIndex(where: { $0.id == selectedQuestionID }) {
+            return index
+        }
+        if let buriedIndex = pendingQuestions.firstIndex(where: { question in
+            guard let feedID = question.feedEventID else { return true }
+            return !visibleAsks.contains(feedID)
+        }) {
+            return buriedIndex
+        }
+        return 0
+    }
+
+    func currentQuestion(
+        in pendingQuestions: [PendingMissionQuestion],
+        visibleAsks: Set<FeedID>
+    ) -> PendingMissionQuestion? {
+        guard let index = currentIndex(in: pendingQuestions, visibleAsks: visibleAsks) else { return nil }
+        return pendingQuestions[index]
+    }
+
+    func isReviewing(
+        _ question: PendingMissionQuestion,
+        stopped: Bool
+    ) -> Bool {
+        !stopped && question.isOffPage && reviewingQuestionID == question.id
+    }
+
+    mutating func step(
+        by delta: Int,
+        in pendingQuestions: [PendingMissionQuestion],
+        visibleAsks: Set<FeedID>
+    ) {
+        guard pendingQuestions.count > 1,
+              let current = currentIndex(in: pendingQuestions, visibleAsks: visibleAsks) else { return }
+        let count = pendingQuestions.count
+        let next = ((current + delta) % count + count) % count
+        let target = pendingQuestions[next]
+        selectedQuestionID = target.id
+        if let reviewingQuestionID, reviewingQuestionID != target.id {
+            self.reviewingQuestionID = nil
+        }
+    }
+
+    mutating func toggleReview(for question: PendingMissionQuestion) {
+        guard question.isOffPage else {
+            reviewingQuestionID = nil
+            return
+        }
+        selectedQuestionID = question.id
+        if reviewingQuestionID == question.id {
+            reviewingQuestionID = nil
+        } else {
+            reviewingQuestionID = question.id
+        }
+    }
+
+    @discardableResult
+    mutating func reconcile(
+        with pendingQuestions: [PendingMissionQuestion],
+        visibleAsks: Set<FeedID>
+    ) -> FeedID? {
+        var loadedReviewedFeedID: FeedID?
+        if let reviewingID = reviewingQuestionID {
+            if let match = pendingQuestions.first(where: { $0.id == reviewingID }) {
+                if let feedID = match.feedEventID {
+                    reviewingQuestionID = nil
+                    loadedReviewedFeedID = feedID
+                }
+            } else {
+                reviewingQuestionID = nil
+            }
+        }
+        if let selectedID = selectedQuestionID,
+           !pendingQuestions.contains(where: { $0.id == selectedID }) {
+            selectedQuestionID = nil
+        }
+        if pendingQuestions.isEmpty || !isVisible(pendingQuestions: pendingQuestions, visibleAsks: visibleAsks, stopped: false) {
+            selectedQuestionID = nil
+            reviewingQuestionID = nil
+        }
+        return loadedReviewedFeedID
     }
 }
 
@@ -204,6 +349,22 @@ enum MissionFeedRowHeightEstimator {
         let bodyLineHeight = max(16, bodyFontSize * 1.35)
 
         if let ask = event.ask {
+            if !ask.open, let outcome = ask.outcome {
+                let textWidth = max(80, clampedWidth - MissionFeedListLayout.rowHorizontalPadding * 2 - avatarSize - 10)
+                let promptLines = event.text.isEmpty ? 0 : wrappedLineCount(event.text, textWidth: textWidth, fontSize: bodyFontSize)
+                let metaLineHeight = max(14, metaFontSize * 1.35)
+                let hasActionPill: Bool = switch outcome {
+                case .dismissed, .replaced: true
+                default: false
+                }
+                let outcomeLines: Int = if case .answered(let choice, let note) = outcome {
+                    wrappedLineCount(DemoFeedAskOutcome.formatAnswerText(choice: choice, note: note), textWidth: max(60, textWidth - 20), fontSize: metaFontSize)
+                } else {
+                    1
+                }
+                let outcomeHeight = CGFloat(outcomeLines) * metaLineHeight + 6 + (hasActionPill ? 36 : 0)
+                return max(56, ceil(verticalPadding + 26 + CGFloat(promptLines) * bodyLineHeight + outcomeHeight))
+            }
             let textWidth = max(80, clampedWidth - MissionFeedListLayout.rowHorizontalPadding * 2 - 28)
             let headerAndChrome: CGFloat = verticalPadding + 28 + 36
             let answerFooter: CGFloat = ask.answer != nil ? 24 : 0

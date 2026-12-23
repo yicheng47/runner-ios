@@ -295,8 +295,15 @@ import UIKit
         defer { account.finish() }
         let rows = account.hosts.missionViewRows(.init(host: mac, local: "562"))
         let codexSlot = rows.dropFirst().first?.slot?.id
-        #expect(MissionView.viewItemTrailing(for: rows[0], selectedSlot: codexSlot) == .mission(.answer, selected: false))
-        #expect(MissionView.viewItemTrailing(for: rows[0], selectedSlot: nil) == .mission(.answer, selected: true))
+        #expect(MissionView.viewItemTrailing(for: rows[0], selectedSlot: codexSlot) == .mission(.answer, pendingAsks: 1, selected: false))
+        #expect(MissionView.viewItemTrailing(for: rows[0], selectedSlot: nil) == .mission(.answer, pendingAsks: 1, selected: true))
+
+        await account.connection(mac).update { overview in
+            overview.missions[0].asks.append(.init(question: "second-q", from: "qa", prompt: "Second?", choices: ["Yes", "No"]))
+        }
+        let updatedRows = account.hosts.missionViewRows(.init(host: mac, local: "562"))
+        #expect(MissionView.viewItemTrailing(for: updatedRows[0], selectedSlot: codexSlot) == .mission(.answer, pendingAsks: 2, selected: false))
+        #expect(MissionView.viewItemTrailing(for: updatedRows[0], selectedSlot: nil) == .mission(.answer, pendingAsks: 2, selected: true))
     }
 
     private func pixels<V: View>(_ view: V, expectedSize: CGSize? = nil) throws -> [(UInt8, UInt8, UInt8, UInt8)] {

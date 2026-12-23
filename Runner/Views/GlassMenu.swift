@@ -3,7 +3,7 @@ import UIKit
 
 struct GlassMenuItem: Identifiable {
     enum Leading: Equatable { case none, symbol(String), tile(String, size: CGFloat, tint: Color? = nil), mark(Runtime, tint: MarkTint, avatarSeed: String? = nil), avatar(String) }
-    enum Trailing: Equatable { case none, check, chevron, dot, status(StatusGlyphKind), count(Int?, selected: Bool), mission(StatusGlyphKind?, selected: Bool), host(latency: HostLatency?, selected: Bool) }
+    enum Trailing: Equatable { case none, check, chevron, dot, status(StatusGlyphKind), count(Int?, selected: Bool), mission(StatusGlyphKind?, pendingAsks: Int = 0, selected: Bool), host(latency: HostLatency?, selected: Bool) }
     let id: String
     var leading: Leading
     let title: String
@@ -23,7 +23,7 @@ struct GlassMenuItem: Identifiable {
     var selected: Bool {
         switch trailing {
         case .check: true
-        case .count(_, let selected), .mission(_, let selected), .host(_, let selected): selected
+        case .count(_, let selected), .mission(_, _, let selected), .host(_, let selected): selected
         default: false
         }
     }
@@ -332,9 +332,15 @@ struct GlassMenuRow: View {
     }
     @ViewBuilder private var trailing: some View {
         switch item.trailing {
-        case .mission(let glyph, let selected):
+        case .mission(let glyph, let pendingAsks, let selected):
             HStack(spacing: 8) {
-                if let glyph { StatusGlyph(kind: glyph, size: .regular, label: glyph.rollupAccessibilityLabel) }
+                if pendingAsks >= 2 && glyph != .error {
+                    PendingAskCountPill(count: pendingAsks)
+                } else if pendingAsks == 1 && glyph != .error {
+                    StatusGlyph(kind: .approval, size: .regular, label: "1 pending question")
+                } else if let glyph {
+                    StatusGlyph(kind: glyph, size: .regular, label: glyph.rollupAccessibilityLabel)
+                }
                 if selected { Image(systemName: "checkmark").uiScaledFont(14, weight: .semibold).foregroundStyle(Palette.accent) }
             }
         case .host(let latency, let selected):

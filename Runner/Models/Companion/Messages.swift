@@ -106,6 +106,9 @@ extension Companion {
     struct AnswerRequest: Codable, Equatable, Sendable {
         var id: UInt64; var mission: String; var question: String; var text: String
     }
+    struct QuestionRequest: Codable, Equatable, Sendable {
+        var id: UInt64; var mission: String; var question: String
+    }
     struct PostRequest: Codable, Equatable, Sendable {
         var id: UInt64; var mission: String; var to: [String]; var text: String
     }
@@ -243,6 +246,7 @@ extension Companion {
         var description: String { "Companion.ClientMessage([redacted])" }
         case hello(Hello), overview(OverviewRequest), feed(FeedRequest)
         case follow(MissionRequest), unfollow(MissionRequest), answer(AnswerRequest), post(PostRequest)
+        case dismissQuestion(QuestionRequest), reopenQuestion(QuestionRequest)
         case attach(AttachRequest), input(InputRequest), takeControl(ViewportRequest), viewport(ViewportRequest), detach(SessionRequest)
         case close(SessionRequest), stop(SessionRequest), markViewed(SessionRequest), resume(ViewportRequest), restart(ViewportRequest), fork(ForkRequest)
         case rename(RenameRequest), archive(TargetRequest), pin(PinRequest)
@@ -274,6 +278,8 @@ extension Companion {
             case "follow": self = .follow(try MissionRequest(from: decoder))
             case "unfollow": self = .unfollow(try MissionRequest(from: decoder))
             case "answer": self = .answer(try AnswerRequest(from: decoder))
+            case "dismissQuestion": self = .dismissQuestion(try QuestionRequest(from: decoder))
+            case "reopenQuestion": self = .reopenQuestion(try QuestionRequest(from: decoder))
             case "post": self = .post(try PostRequest(from: decoder))
             case "attach": self = .attach(try AttachRequest(from: decoder))
             case "input": self = .input(try InputRequest(from: decoder))
@@ -318,6 +324,8 @@ extension Companion {
             case .follow(let v): type = "follow"; try v.encode(to: encoder)
             case .unfollow(let v): type = "unfollow"; try v.encode(to: encoder)
             case .answer(let v): type = "answer"; try v.encode(to: encoder)
+            case .dismissQuestion(let v): type = "dismissQuestion"; try v.encode(to: encoder)
+            case .reopenQuestion(let v): type = "reopenQuestion"; try v.encode(to: encoder)
             case .post(let v): type = "post"; try v.encode(to: encoder)
             case .attach(let v): type = "attach"; try v.encode(to: encoder)
             case .input(let v): type = "input"; try v.encode(to: encoder)
