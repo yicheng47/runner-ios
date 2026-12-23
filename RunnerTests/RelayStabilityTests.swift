@@ -525,7 +525,7 @@ struct RelayStabilityTests {
         #expect(!pathDriver.isActive)
     }
 
-    @Test func sceneLifecycleProbesAfterBackgroundGraceWithoutFlappingOnInactiveInterruptions() async throws {
+    @Test func sceneLifecycleClosesCleanlyOnBackgroundWithoutFlappingOnInactiveInterruptions() async throws {
         let suite = "RunnerScene.\(UUID().uuidString)"
         let domain = "scene-\(UUID().uuidString.lowercased())"
         let keychain = KeychainStore(service: suite)
@@ -554,6 +554,7 @@ struct RelayStabilityTests {
         }
 
         let grace = BackgroundGrace()
+        defer { grace.end() }
         var lifecycle = SceneLifecycle()
 
         lifecycle.handleChange(from: .inactive, to: .active, store: hosts, grace: grace)
@@ -563,6 +564,13 @@ struct RelayStabilityTests {
         #expect(await conn.probes == 0)
         #expect(await conn.starts == 1)
 
+        // Attach a live terminal to verify background clean close never sends ClientMessage::Detach.
+        let host = try #require(hosts.computers.first)
+        let terminal = host.terminal("s1")
+        terminal.attach(columns: 52, rows: 36)
+        await terminal.drainCommands()
+        #expect(terminal.isAttached)
+
         // Control Center / OS sheet transition (.active -> .inactive -> .active): idempotent, no restart or probe.
         lifecycle.handleChange(from: .active, to: .inactive, store: hosts, grace: grace)
         lifecycle.handleChange(from: .inactive, to: .active, store: hosts, grace: grace)
@@ -570,18 +578,116 @@ struct RelayStabilityTests {
         #expect(await conn.starts == 1)
         #expect(await conn.stops == 0)
         #expect(await conn.probes == 0)
+        #expect(hosts.active && host.state == .connected && terminal.isAttached)
 
-        // Short background trip inside BackgroundGrace (.background -> .inactive -> .active) triggers immediate probe.
+        // Going to .background suspends immediately via clean close without Detach, then releases the background task.
         lifecycle.handleChange(from: .active, to: .inactive, store: hosts, grace: grace)
         lifecycle.handleChange(from: .inactive, to: .background, store: hosts, grace: grace)
-        lifecycle.handleChange(from: .background, to: .inactive, store: hosts, grace: grace)
-        lifecycle.handleChange(from: .inactive, to: .active, store: hosts, grace: grace)
-        for _ in 0..<200 where (await conn.probes) < 1 {
+        #expect(!hosts.active)
+        #expect(!host.isRunning && host.state == .disconnected)
+        for _ in 0..<200 where (await conn.stops) < 1 || grace.isActive {
             try await Task.sleep(for: .milliseconds(5))
         }
-        #expect(await conn.probes == 1)
-        #expect(await conn.starts == 1)
-        #expect(await conn.stops == 0)
+        #expect(await conn.stops == 1)
+        #expect(!grace.isActive)
+        let stopRecord = try #require(await conn.stopCalls.last)
+        #expect(stopRecord.cleanClose)
+        #expect(stopRecord.detaching.isEmpty, "Background clean close must not send ClientMessage::Detach")
+
+        // Returning (.background -> .inactive -> .active) reconnects cleanly.
+        lifecycle.handleChange(from: .background, to: .inactive, store: hosts, grace: grace)
+        lifecycle.handleChange(from: .inactive, to: .active, store: hosts, grace: grace)
+        for _ in 0..<200 where (await conn.starts) < 2 || host.state != .connected {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(hosts.active)
+        #expect(await conn.starts == 2)
+        #expect(await conn.stops == 1)
+        #expect(host.state == .connected)
+    }
+
+    @Test func rapidBackgroundToActiveReturnDoesNotRaceInFlightCleanCloseOrLeaveHostDisconnected() async throws {
+        let suite = "RunnerRapidReturn.\(UUID().uuidString)"
+        let domain = "rapid-\(UUID().uuidString.lowercased())"
+        let keychain = KeychainStore(service: suite)
+        let publicKey = Data(repeating: 6, count: 32)
+        let pairing = PairedComputer(privateKey: Data(repeating: 1, count: 32), publicKey: publicKey, name: "Mac", pairedAt: Date())
+        try keychain.saveDeviceCredential("secret")
+        try keychain.saveComputer(pairing)
+        MockDirectory.serve([AccountComputer(id: pairing.fingerprint, relayHostID: "1", name: "Mac", info: .init(platform: "macos"), fingerprint: pairing.fingerprint, online: true)], at: domain)
+
+        let conn = SpyConnection()
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockDirectory.self]
+        let defaults = UserDefaults(suiteName: suite)!
+        let hosts = Hosts(
+            defaults: defaults,
+            service: AccountService(origin: URL(string: "https://\(domain).test")!, session: URLSession(configuration: config)),
+            keychain: keychain,
+            connectionFactory: { _, _ in conn }
+        )
+        defer {
+            hosts.setActive(false)
+            MockDirectory.remove(domain)
+            defaults.removePersistentDomain(forName: suite)
+            try? keychain.deleteDeviceCredential()
+            try? keychain.deleteComputer(fingerprint: pairing.fingerprint)
+        }
+
+        let grace = BackgroundGrace(teardownBudget: .milliseconds(80))
+        defer { grace.end() }
+        var lifecycle = SceneLifecycle()
+
+        lifecycle.handleChange(from: .inactive, to: .active, store: hosts, grace: grace)
+        for _ in 0..<200 where hosts.computers.first?.state != .connected {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let host = try #require(hosts.computers.first)
+
+        // Hold clean-close teardown in flight, then immediately return .background -> .inactive -> .active.
+        let gate1 = AsyncGate()
+        await conn.holdNextStop(until: gate1)
+        lifecycle.handleChange(from: .active, to: .inactive, store: hosts, grace: grace)
+        lifecycle.handleChange(from: .inactive, to: .background, store: hosts, grace: grace)
+        for _ in 0..<200 where (await conn.stops) < 1 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(!hosts.active && grace.isActive)
+
+        lifecycle.handleChange(from: .background, to: .inactive, store: hosts, grace: grace)
+        lifecycle.handleChange(from: .inactive, to: .active, store: hosts, grace: grace)
+        #expect(hosts.active && !grace.isActive)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(await conn.starts == 1, "Reconnect waits for in-flight clean close before opening replacement connection")
+
+        await gate1.release()
+        for _ in 0..<200 where (await conn.starts) < 2 || host.state != .connected {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(hosts.active && host.state == .connected)
+        #expect(await conn.starts == 2)
+        #expect(await conn.stops == 1)
+
+        // Second cycle: teardown exceeds BackgroundGrace budget, grace ends cleanly without sticking host offline on return.
+        let gate2 = AsyncGate()
+        await conn.holdNextStop(until: gate2)
+        lifecycle.handleChange(from: .active, to: .background, store: hosts, grace: grace)
+        for _ in 0..<200 where (await conn.stops) < 2 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        for _ in 0..<200 where grace.isActive {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(!grace.isActive, "Short teardown budget releases background task even when close stalls")
+
+        lifecycle.handleChange(from: .background, to: .active, store: hosts, grace: grace)
+        await gate2.release()
+        for _ in 0..<200 where (await conn.starts) < 3 || host.state != .connected {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(hosts.active && host.state == .connected)
+        #expect(await conn.starts == 3)
+        #expect(await conn.stops == 2)
     }
 
     @Test func cancellingDirectProbeClosesSocketDuringHandshake() async throws {
@@ -671,14 +777,25 @@ struct RelayStabilityTests {
 }
 
 private actor SpyConnection: CompanionConnection {
+    struct StopCall: Equatable, Sendable {
+        let detaching: [String]
+        let cleanClose: Bool
+    }
+
     var starts = 0
     var stops = 0
     var probes = 0
+    var stopCalls: [StopCall] = []
+    private var stopGate: AsyncGate?
     private let terminalFailure: ConnectionState?
     private var lifetime: CheckedContinuation<Void, Never>?
 
     init(terminalFailure: ConnectionState? = nil) {
         self.terminalFailure = terminalFailure
+    }
+
+    func holdNextStop(until gate: AsyncGate) {
+        stopGate = gate
     }
 
     func run(secret: PairingSecret?, pairing: PairedComputer?, name: String, fingerprint: String, deliver: @escaping @Sendable (HostEvent) async -> Void) async {
@@ -703,7 +820,16 @@ private actor SpyConnection: CompanionConnection {
     }
 
     func stop(detaching: [String]) async {
+        await stop(detaching: detaching, cleanClose: false)
+    }
+
+    func stop(detaching: [String], cleanClose: Bool) async {
         stops += 1
+        stopCalls.append(StopCall(detaching: detaching, cleanClose: cleanClose))
+        if let gate = stopGate {
+            stopGate = nil
+            _ = await gate.wait(timeout: .seconds(5))
+        }
         lifetime?.resume()
         lifetime = nil
     }

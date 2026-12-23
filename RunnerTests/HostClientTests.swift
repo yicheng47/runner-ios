@@ -85,6 +85,10 @@ private actor VectorRoute: ChannelRoute {
     var blockingOutgoing = false
     var blockedOutgoingCount = 0
     private var outgoingGate: CheckedContinuation<Void, Error>?
+    var closeCleanlyCount = 0
+    var shutdownCount = 0
+    var teardownTimeline: [String] = []
+    private var closeCleanlyGate: AsyncGate?
     let welcome: Data
     init(welcome: Data, grantsCredit: Bool = true, responds: Bool = true) throws {
         let vector = try JSONSerialization.jsonObject(with: CompanionFixtures.data("channel")) as! [String: Any]
@@ -202,10 +206,25 @@ private actor VectorRoute: ChannelRoute {
         if !frames.isEmpty { return frames.removeFirst() }
         return try await withCheckedThrowingContinuation { waiter = $0 }
     }
+    func setCloseCleanlyGate(_ gate: AsyncGate?) { closeCleanlyGate = gate }
     func close() {
         closed = true
         waiter?.resume(throwing: RouteFailure(state: .disconnected)); waiter = nil
         outgoingGate?.resume(throwing: RouteFailure(state: .disconnected)); outgoingGate = nil
+    }
+    func closeCleanly() async {
+        closeCleanlyCount += 1
+        teardownTimeline.append("closeCleanly.start")
+        close()
+        if let gate = closeCleanlyGate {
+            _ = await gate.wait(timeout: .seconds(5))
+        }
+        teardownTimeline.append("closeCleanly.done")
+    }
+    func shutdown() async {
+        shutdownCount += 1
+        teardownTimeline.append("shutdown")
+        close()
     }
     func dropTransiently() {
         closed = true
@@ -363,6 +382,177 @@ struct HostClientTests {
         #expect(await pending.value == nil)
         await run.value
         #expect(await route.closed)
+    }
+
+    @Test func explicitStopFlushesDetachEvenWithActiveWriterOrMultiFrameOutgoingMessage() async throws {
+        // 1) Active writer blocked in route.send on a single-frame message: stop(detaching:) waits for writer and flushes detach frames.
+        do {
+            let route = try VectorRoute(welcome: fullWelcome, responds: false), events = ClientEvents()
+            let client = HostClient(route: route, pairingEntropy: entropy(), requestTimeout: 5)
+            let run = try await start(client, events: events)
+            await route.blockOutgoing()
+            _ = await client.submit { .overview(.init(id: $0)) }
+            for _ in 0..<200 where await route.blockedOutgoingCount < 1 {
+                try await Task.sleep(for: .milliseconds(2))
+            }
+            let stopTask = Task { await client.stop(detaching: ["s1", "s2"]) }
+            try await Task.sleep(for: .milliseconds(20))
+            await route.unblockOutgoing()
+            await stopTask.value
+            await run.value
+            let detached = await route.requests.compactMap { if case .detach(let req) = $0 { req.session } else { nil } }
+            #expect(detached == ["s1", "s2"])
+        }
+
+        // 2) Active multi-frame outgoing message (channel.hasOutgoingMessage == true, offset > 0):
+        //    80_000 bytes base64-encode to ~106.7 KB (> 65_518-byte maxRecordBody), leaving partial outgoing data in Records.
+        do {
+            let route = try VectorRoute(welcome: fullWelcome, responds: false), events = ClientEvents()
+            let client = HostClient(route: route, pairingEntropy: entropy(), requestTimeout: 5)
+            let run = try await start(client, events: events)
+            await route.blockOutgoing()
+            let multiFramePayload = Data(repeating: 65, count: 80_000)
+            _ = await client.submit { .input(.init(id: $0, session: "s1", data: .init(multiFramePayload))) }
+            for _ in 0..<200 where await route.blockedOutgoingCount < 1 {
+                try await Task.sleep(for: .milliseconds(2))
+            }
+            #expect(await route.blockedOutgoingCount == 1)
+            #expect(await client.hasPendingChannelOutgoingMessage, "first record must leave partial outgoing message in channel")
+            let stopTask = Task { await client.stop(detaching: ["s1"]) }
+            try await Task.sleep(for: .milliseconds(20))
+            await route.unblockOutgoing()
+            await stopTask.value
+            await run.value
+            let inputs = await route.requests.compactMap { if case .input(let req) = $0 { req.data.data } else { nil } }
+            let detached = await route.requests.compactMap { if case .detach(let req) = $0 { req.session } else { nil } }
+            #expect(inputs == [multiFramePayload])
+            #expect(detached == ["s1"])
+        }
+
+        // 3) Credit-blocked outgoing message (512 KiB window exhausted): stop(detaching:) keeps receiving credit
+        //    within the 200 ms budget, finishes the in-flight input, and flushes Detach.
+        do {
+            let route = try VectorRoute(welcome: fullWelcome, grantsCredit: false, responds: false), events = ClientEvents()
+            let client = HostClient(route: route, pairingEntropy: entropy(), requestTimeout: 5)
+            let run = try await start(client, events: events)
+            let blockedProbe = ActorFlag()
+            await client.observeNextWrite(blocked: true) { await blockedProbe.set() }
+            let largePayload = Data(repeating: 120, count: 420_000)
+            let pending = Task { try? await client.request { .input(.init(id: $0, session: "s1", data: .init(largePayload))) } }
+            for _ in 0..<200 where !(await blockedProbe.value) {
+                try await Task.sleep(for: .milliseconds(2))
+            }
+            #expect(await blockedProbe.value, "writer must actually block on send credit before stop begins")
+            #expect(await client.hasPendingChannelOutgoingMessage)
+            let stopTask = Task { await client.stop(detaching: ["s1"]) }
+            try await Task.sleep(for: .milliseconds(25))
+            await route.restoreCredit()
+            await stopTask.value
+            await run.value
+            #expect(await pending.value == nil)
+            let inputs = await route.requests.compactMap { if case .input(let req) = $0 { req.data.data } else { nil } }
+            let detached = await route.requests.compactMap { if case .detach(let req) = $0 { req.session } else { nil } }
+            #expect(inputs == [largePayload])
+            #expect(detached == ["s1"])
+        }
+
+        // 4) Permanently stalled active writer still aborts at the 200 ms deadline instead of hanging stop(detaching:).
+        do {
+            let route = try VectorRoute(welcome: fullWelcome, responds: false), events = ClientEvents()
+            let client = HostClient(route: route, pairingEntropy: entropy(), requestTimeout: 5)
+            let run = try await start(client, events: events)
+            await route.blockOutgoing()
+            _ = await client.submit { .overview(.init(id: $0)) }
+            for _ in 0..<200 where await route.blockedOutgoingCount < 1 {
+                try await Task.sleep(for: .milliseconds(2))
+            }
+            let clock = ContinuousClock(), began = clock.now
+            await client.stop(detaching: ["s1"])
+            #expect(began.duration(to: clock.now) < .seconds(1))
+            await run.value
+            #expect(await route.closed)
+        }
+
+        // 5) Permanently credit-blocked outgoing message without restored credit aborts at the 200 ms deadline.
+        do {
+            let route = try VectorRoute(welcome: fullWelcome, grantsCredit: false, responds: false), events = ClientEvents()
+            let client = HostClient(route: route, pairingEntropy: entropy(), requestTimeout: 5)
+            let run = try await start(client, events: events)
+            let blockedProbe = ActorFlag()
+            await client.observeNextWrite(blocked: true) { await blockedProbe.set() }
+            _ = await client.submit { .input(.init(id: $0, session: "s1", data: .init(Data(repeating: 120, count: 420_000)))) }
+            for _ in 0..<200 where !(await blockedProbe.value) {
+                try await Task.sleep(for: .milliseconds(2))
+            }
+            #expect(await blockedProbe.value)
+            let clock = ContinuousClock(), began = clock.now
+            await client.stop(detaching: ["s1"])
+            #expect(began.duration(to: clock.now) < .seconds(1))
+            await run.value
+            #expect(await route.closed)
+        }
+    }
+
+    @MainActor @Test func cleanCloseStopCallsCloseCleanlyWithoutSendingDetachAndPreservesSettleBeforeShutdown() async throws {
+        let attachWelcome = Data(#"{"type":"welcome","version":1,"name":"Mac","runnerVersion":"0.18.0","platform":"macos","features":["overview","attach","input","detach","terminalResume"]}"#.utf8)
+        let route = try VectorRoute(welcome: attachWelcome, responds: true)
+        let closeGate = AsyncGate()
+        await route.setCloseCleanlyGate(closeGate)
+        let client = HostClient(route: route, pairingEntropy: entropy(), requestTimeout: 5)
+        let host = HostStore(
+            computer: .init(id: "host", name: "Mac", info: .init(platform: "macos"), fingerprint: "cfa5 70c6 53bd 212b 10a9", online: true),
+            pairing: nil,
+            connection: client
+        )
+        host.start(secret: PairingSecret(mode: .pin, value: "012345"))
+        for _ in 0..<200 where host.state != .connected || !host.features.contains("attach") {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let terminal = host.terminal("s1")
+        terminal.attach(columns: 52, rows: 36)
+        for _ in 0..<200 where !(await route.requests.contains(where: { $0.requestName == "attach" })) {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(terminal.isAttached)
+
+        // Background clean close must preserve closeCleanly() settle window before shutdown() and send zero Detach frames.
+        let stopTask = host.beginStop(releaseState: false, cleanClose: true)
+        for _ in 0..<200 where await route.closeCleanlyCount < 1 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(await route.shutdownCount == 0, "run() must not call shutdown() while stop(cleanClose: true) is still settling closeCleanly()")
+        await closeGate.release()
+        await stopTask.value
+
+        let timeline = await route.teardownTimeline
+        let doneIdx = try #require(timeline.firstIndex(of: "closeCleanly.done"))
+        let shutdownIdx = try #require(timeline.firstIndex(of: "shutdown"))
+        #expect(doneIdx < shutdownIdx)
+        let detached = await route.requests.compactMap { if case .detach(let req) = $0 { req.session } else { nil } }
+        #expect(detached.isEmpty)
+
+        // Contrast with explicit HostStore stop (cleanClose: false): sends ClientMessage::Detach for the attached terminal.
+        let route2 = try VectorRoute(welcome: attachWelcome, responds: true)
+        let client2 = HostClient(route: route2, pairingEntropy: entropy(), requestTimeout: 5)
+        let host2 = HostStore(
+            computer: .init(id: "host2", name: "Mac", info: .init(platform: "macos"), fingerprint: "cfa5 70c6 53bd 212b 10a9", online: true),
+            pairing: nil,
+            connection: client2
+        )
+        host2.start(secret: PairingSecret(mode: .pin, value: "012345"))
+        for _ in 0..<200 where host2.state != .connected || !host2.features.contains("attach") {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let terminal2 = host2.terminal("s2")
+        terminal2.attach(columns: 52, rows: 36)
+        for _ in 0..<200 where !(await route2.requests.contains(where: { $0.requestName == "attach" })) {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        await host2.stop(releaseState: true)
+        let detached2 = await route2.requests.compactMap { if case .detach(let req) = $0 { req.session } else { nil } }
+        #expect(detached2 == ["s2"])
+        #expect(await route2.closeCleanlyCount == 0)
     }
     @Test(arguments: [false, true])
     func creditBlockedInputIsDiscardedOnStopOrTimeout(_ timeout: Bool) async throws {

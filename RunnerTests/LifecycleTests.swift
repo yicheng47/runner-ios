@@ -120,7 +120,7 @@ actor HeldConnection: CompanionConnection {
         store.start(); try await connected(store); await terminal.drainCommands()
         let requests = await connection.messages.compactMap { if case .attach(let request) = $0 { request } else { nil as Companion.AttachRequest? } }
         #expect(requests.count == 2)
-        #expect(requests.last?.control.effective == .take)
+        #expect(requests.last?.control.effective == .ifFree)
         #expect(requests.last?.cols == 52 && requests.last?.rows == 36)
         terminal.detach(); await terminal.drainCommands(); await store.stop()
         store.start(); try await connected(store)
