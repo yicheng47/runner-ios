@@ -154,6 +154,7 @@ struct RevokedPinAndRemoteTopologyTests {
         let initialConn = MockConnection(overview: overview)
         let oldProbe = AsyncGate(), started = AsyncGate(), cancelled = AsyncGate()
         let created = OSAllocatedUnfairLock(initialState: 0)
+        let lanProbeAttempts = OSAllocatedUnfairLock(initialState: 0)
 
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockDirectory.self]
@@ -168,7 +169,9 @@ struct RevokedPinAndRemoteTopologyTests {
             },
             directRouteProbe: { _, route, paired in
                 guard route == .lan else { return .unreachable("Offline") }
-                if paired?.privateKey == initialPairing.privateKey {
+                #expect(paired?.privateKey == initialPairing.privateKey)
+                let attempt = lanProbeAttempts.withLock { value -> Int in value += 1; return value }
+                if attempt == 1 {
                     await started.release()
                     _ = await oldProbe.wait(timeout: .seconds(5))
                     if Task.isCancelled { await cancelled.release() }
@@ -263,6 +266,9 @@ struct RevokedPinAndRemoteTopologyTests {
         #expect(entry.lan == LearnedEndpoint(endpoint: manualLAN, autoLearned: false))
         #expect(entry.tailscale == LearnedEndpoint(endpoint: manualTS, autoLearned: false))
         #expect(entry.routeOverride == customPolicy)
+        #expect(entry.pairedAt == initialPairing.pairedAt)
+        #expect(try keychain.computer(fingerprint: hostID.rawValue)?.privateKey == initialPairing.privateKey)
+        #expect(try keychain.computer(fingerprint: hostID.rawValue)?.pairedAt == initialPairing.pairedAt)
     }
 
     // MARK: - 2. TopologyLayout: 5 modes, #113 honesty, overflow, compact/AX fallback, Link Path

@@ -100,6 +100,8 @@ final class HostStore {
     @ObservationIgnored private var stopToken = 0
     @ObservationIgnored private var transportStarted = false
     @ObservationIgnored private var pairingEpoch: Int?
+    @ObservationIgnored private var pairedEpoch: Int?
+    @ObservationIgnored private var pairingSeed: PairedComputer?
     private var epoch = 0
     private var connectionGeneration = 0
     private var recoveryGeneration = 0
@@ -400,6 +402,7 @@ final class HostStore {
     var isRunning: Bool { runTask != nil }
     func start(
         secret: PairingSecret? = nil,
+        reusing savedPairing: PairedComputer? = nil,
         after prerequisites: [Task<Void, Never>] = [],
         shouldConnect: (@MainActor () -> Bool)? = nil
     ) {
@@ -410,10 +413,13 @@ final class HostStore {
         droppedRoute = nil
         state = .connecting; activeRoute = nil; latencyMs = nil; features = []; overviewCurrent = false; ackedViewedEpochs = [:]; epoch += 1
         pairingSaveError = nil
+        pairedEpoch = nil
         let token = epoch
         pairingEpoch = secret != nil ? token : nil
+        let reusablePairing = secret != nil ? (savedPairing ?? pairing) : nil
+        pairingSeed = reusablePairing
         let pendingStop = stopTask
-        let connection = connection, pairing = pairing, computer = computer
+        let connection = connection, connectionPairing = secret != nil ? reusablePairing : pairing, computer = computer
         runTask = Task { [weak self] in
             for task in prerequisites {
                 await task.value
@@ -423,6 +429,7 @@ final class HostStore {
             if let shouldConnect, !shouldConnect() {
                 if !self.state.isTerminalError { self.state = .disconnected }
                 self.runTask = nil
+                self.pairingSeed = nil
                 if self.pairingEpoch == token {
                     self.pairingEpoch = nil
                     self.onPairingFinished?(false, nil, nil)
@@ -430,12 +437,13 @@ final class HostStore {
                 return
             }
             self.transportStarted = true
-            await connection.run(secret: secret, pairing: pairing, name: "iPhone", fingerprint: computer.fingerprint) { [weak self] event in
+            await connection.run(secret: secret, pairing: connectionPairing, name: "iPhone", fingerprint: computer.fingerprint) { [weak self] event in
                 await self?.receive(event, epoch: token)
             }
             if self.epoch == token {
                 self.transportStarted = false
                 self.runTask = nil
+                self.pairingSeed = nil
                 if self.pairingEpoch == token {
                     self.pairingEpoch = nil
                     let saveError = self.pairingSaveError
@@ -533,11 +541,18 @@ final class HostStore {
             if pairingEpoch == token {
                 if value == .connected {
                     pairingEpoch = nil
-                    let succeeded = pairingSaveError == nil && pairing != nil
-                    onPairingFinished?(succeeded, value, pairingSaveError)
+                    pairingSeed = nil
+                    let succeeded = pairingSaveError == nil && pairedEpoch == token && pairing != nil
+                    let reportedState: ConnectionState? = succeeded ? value : (pairingSaveError == nil ? .badHandshake : nil)
+                    onPairingFinished?(succeeded, reportedState, pairingSaveError)
                     guard token == epoch else { return }
+                    if !succeeded {
+                        retire()
+                        return
+                    }
                 } else if value != .connecting && value != .reconnecting {
                     pairingEpoch = nil
+                    pairingSeed = nil
                     onPairingFinished?(false, value, pairingSaveError)
                     guard token == epoch else { return }
                 }
@@ -552,13 +567,21 @@ final class HostStore {
             }
         case .latency(let value):
             if state == .connected { latencyMs = max(0, value) }
-        case .paired(var value, let welcome):
+        case .paired(let value, let welcome):
             let welcomeName = welcome?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let resolvedName = !welcomeName.isEmpty ? welcomeName : computer.name
-            value.name = resolvedName
+            let preservedPairedAt = (pairingSeed ?? pairing)?.pairedAt ?? value.pairedAt
+            let resolvedPairing = PairedComputer(
+                privateKey: value.privateKey,
+                publicKey: value.publicKey,
+                name: resolvedName,
+                pairedAt: preservedPairedAt
+            )
             do {
-                try savePairing(value, welcome)
-                pairing = value
+                try savePairing(resolvedPairing, welcome)
+                pairing = resolvedPairing
+                pairedEpoch = token
+                pairingSeed = nil
                 computer.name = resolvedName
                 if let welcome {
                     if !welcomeName.isEmpty { computer.info.hostname = welcomeName }
@@ -566,11 +589,12 @@ final class HostStore {
                     if !welcome.runnerVersion.isEmpty { computer.info.runnerVersion = welcome.runnerVersion }
                 }
                 computer.online = true
-                let nowISO = ISO8601DateFormatter().string(from: value.pairedAt)
+                let nowISO = ISO8601DateFormatter().string(from: Date())
                 computer.connectedAt = nowISO
                 computer.lastSeenAt = nowISO
             } catch let saveError as PairingSaveError {
                 pairingSaveError = saveError
+                pairingSeed = nil
                 self.error = "Couldn’t save the pairing. Try again."
                 if pairingEpoch == token {
                     pairingEpoch = nil
@@ -580,6 +604,7 @@ final class HostStore {
             } catch {
                 let saveError = PairingSaveError(rollbackFailed: false)
                 pairingSaveError = saveError
+                pairingSeed = nil
                 self.error = "Couldn’t save the pairing. Try again."
                 if pairingEpoch == token {
                     pairingEpoch = nil
@@ -2013,6 +2038,8 @@ final class HostStore {
     ) -> Task<Void, Never> {
         epoch += 1
         pairingEpoch = nil
+        pairedEpoch = nil
+        pairingSeed = nil
         cancelRecovery()
         cancelOverviewRetry()
         if !(preserveTerminalError && state.isTerminalError) {
@@ -2064,6 +2091,8 @@ final class HostStore {
         guard hasCachedState || resetState || activeRoute != nil || latencyMs != nil || !features.isEmpty || firstOverviewPending || recoveryTask != nil || overviewRetryTask != nil else { return }
         epoch += 1
         pairingEpoch = nil
+        pairedEpoch = nil
+        pairingSeed = nil
         cancelRecovery()
         cancelOverviewRetry()
         ackedViewedEpochs = [:]

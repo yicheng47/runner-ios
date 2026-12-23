@@ -438,7 +438,7 @@ actor HostClient: CompanionConnection {
         paused = false
         retryDeadline = nil
         relayRetryDeadline = nil
-        currentPairing = initialPairing
+        currentPairing = initialSecret == nil ? initialPairing : nil
         currentFingerprint = fingerprint
         var secret = initialSecret
         var pairing = initialPairing
@@ -1708,7 +1708,7 @@ actor HostClient: CompanionConnection {
                             privateKey: privateKey,
                             publicKey: key,
                             name: hostName.isEmpty ? fingerprint : hostName,
-                            pairedAt: Date()
+                            pairedAt: pairing?.pairedAt ?? Date()
                         )
                     }
                     return .success(EstablishedRoute(

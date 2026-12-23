@@ -145,6 +145,7 @@ actor ScriptedNoiseRoute: ChannelRoute {
     private(set) var shutdownCount = 0
     private(set) var pingCount = 0
     private(set) var sentFrameKinds: [UInt8] = []
+    private(set) var pairedClientPublicKeys: [Data] = []
     private(set) var receivedRequests: [Companion.ClientMessage] = []
     private var resumeResult: Bool
 
@@ -262,8 +263,9 @@ actor ScriptedNoiseRoute: ChannelRoute {
             if phase == 1 {
                 phase = 2
                 guard var responder = pairResponder else { throw ChannelReject.badHandshake }
-                let transport = try responder.finish(frame: frame)
+                let (transport, clientPublicKey) = try responder.finish(frame: frame)
                 pairResponder = nil
+                pairedClientPublicKeys.append(clientPublicKey)
                 records = Records(NoiseTransport(sending: transport.receiving, receiving: transport.sending))
                 return
             }
@@ -416,7 +418,7 @@ actor ScriptedNoiseRoute: ChannelRoute {
             return (Self(noise: noise, cpace: cpace, sid: sid, clientShare: clientShare, remoteE: remoteE), reply)
         }
 
-        mutating func finish(frame: Data) throws -> NoiseTransport {
+        mutating func finish(frame: Data) throws -> (NoiseTransport, Data) {
             let body = try ChannelFrame.body(frame, kind: .pairFinish)
             guard body.count >= 48 else { throw ChannelReject.badHandshake }
             let remoteS = try noise.decrypt(body.subdata(in: 0..<48))
@@ -424,7 +426,7 @@ actor ScriptedNoiseRoute: ChannelRoute {
             let isk = try cpace.isk(peer: clientShare, sid: sid, initiator: false)
             noise.mixPSK(Data(isk.prefix(32)))
             _ = try noise.decrypt(body.subdata(in: 48..<body.count))
-            return noise.split()
+            return (noise.split(), remoteS)
         }
     }
 }

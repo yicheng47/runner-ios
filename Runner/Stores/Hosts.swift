@@ -1883,30 +1883,35 @@ final class Hosts {
         try commitEndpoints(next, for: review.id)
     }
 
-    func pairingValidationFailure(for link: PairingLink, target: HostID? = nil) -> PairingFailure? {
-        if let mismatch = targetMismatch(for: link, target: target) { return mismatch }
+    private enum PairingValidation {
+        case ready(PairedComputer?)
+        case failed(PairingFailure)
+    }
+
+    private func validateLinkPairing(for link: PairingLink, target: HostID? = nil) -> PairingValidation {
+        if let mismatch = targetMismatch(for: link, target: target) { return .failed(mismatch) }
         let hasLAN = link.lan != nil
         let hasTailscale = link.tailscale != nil
         let hasDirect = hasLAN || hasTailscale
         let hasRelay = link.relayHostID != nil
         guard hasDirect || hasRelay else {
-            return .noRelayRoute
+            return .failed(.noRelayRoute)
         }
         let origin = account.service.canonicalOrigin
         let originMatches = link.origin == origin
         if !hasDirect {
             guard originMatches else {
-                return .wrongOrigin(link.origin)
+                return .failed(.wrongOrigin(link.origin))
             }
             guard account.credential != nil else {
-                return .notSignedIn
+                return .failed(.notSignedIn)
             }
         }
         let savedKey: PairedComputer?
         do {
             savedKey = try account.keychain.computer(fingerprint: link.fingerprint)
         } catch {
-            return .saveFailed(rollbackFailed: false)
+            return .failed(.saveFailed(rollbackFailed: false))
         }
         var existingStore = computer(HostID(rawValue: link.fingerprint))
         let alreadyPaired = savedKey != nil || existingStore?.pairing != nil
@@ -1918,14 +1923,20 @@ final class Hosts {
                         hydrateRecoveredLocalComputers()
                         existingStore = computer(HostID(rawValue: link.fingerprint))
                     } catch {
-                        return .saveFailed(rollbackFailed: false)
+                        return .failed(.saveFailed(rollbackFailed: false))
                     }
                 }
                 if existingStore == nil && localDirectory.computers[link.fingerprint] == nil {
-                    return .orphanedSavedKey
+                    return .failed(.orphanedSavedKey)
                 }
             }
-            return .alreadyPaired
+            return .failed(.alreadyPaired)
+        }
+        return .ready(savedKey)
+    }
+    func pairingValidationFailure(for link: PairingLink, target: HostID? = nil) -> PairingFailure? {
+        if case .failed(let failure) = validateLinkPairing(for: link, target: target) {
+            return failure
         }
         return nil
     }
@@ -1966,23 +1977,29 @@ final class Hosts {
     static func isValidPIN(_ pin: String) -> Bool {
         pin.count == 6 && pin.utf8.allSatisfy { $0 >= 48 && $0 <= 57 }
     }
-    func pinPairingValidationFailure(for id: HostID) -> PairingFailure? {
+    private func validatePinPairing(for id: HostID) -> PairingValidation {
         guard account.credential != nil else {
-            return .notSignedIn
+            return .failed(.notSignedIn)
         }
         let existingStore = computer(id)
         guard dialRelayHostID(for: id.rawValue) != nil else {
-            return .wrongAccount
+            return .failed(.wrongAccount)
         }
         let savedKey: PairedComputer?
         do {
             savedKey = try account.keychain.computer(fingerprint: id.rawValue)
         } catch {
-            return .saveFailed(rollbackFailed: false)
+            return .failed(.saveFailed(rollbackFailed: false))
         }
         let alreadyPaired = savedKey != nil || existingStore?.pairing != nil
         if alreadyPaired && existingStore?.state != .unknownDevice {
-            return .alreadyPaired
+            return .failed(.alreadyPaired)
+        }
+        return .ready(savedKey)
+    }
+    func pinPairingValidationFailure(for id: HostID) -> PairingFailure? {
+        if case .failed(let failure) = validatePinPairing(for: id) {
+            return failure
         }
         return nil
     }
@@ -2023,7 +2040,11 @@ final class Hosts {
             pairingAttempt = .failed(.wrongPin)
             return
         }
-        if let validationFailure = pinPairingValidationFailure(for: id) {
+        let savedKey: PairedComputer?
+        switch validatePinPairing(for: id) {
+        case .ready(let existingKey):
+            savedKey = existingKey
+        case .failed(let validationFailure):
             pairingAttempt = .failed(validationFailure)
             return
         }
@@ -2110,7 +2131,7 @@ final class Hosts {
             )
         }
         activePairingStore = pairingStore
-        pairingStore.start(secret: PairingSecret(mode: .pin, value: pin), after: prerequisites) { [weak self] in
+        pairingStore.start(secret: PairingSecret(mode: .pin, value: pin), reusing: savedKey, after: prerequisites) { [weak self] in
             self?.activePairingToken == token && self?.activePairingHost == id
         }
     }
@@ -2121,7 +2142,11 @@ final class Hosts {
             showLink(.link(parsed: link), target: explicitTarget)
             return
         }
-        if let validationFailure = pairingValidationFailure(for: link, target: explicitTarget) {
+        let savedKey: PairedComputer?
+        switch validateLinkPairing(for: link, target: explicitTarget) {
+        case .ready(let existingKey):
+            savedKey = existingKey
+        case .failed(let validationFailure):
             pairingAttempt = .failed(validationFailure)
             return
         }
@@ -2220,7 +2245,7 @@ final class Hosts {
             )
         }
         activePairingStore = pairingStore
-        pairingStore.start(secret: PairingSecret(mode: .link, value: link.secret), after: prerequisites) { [weak self] in
+        pairingStore.start(secret: PairingSecret(mode: .link, value: link.secret), reusing: savedKey, after: prerequisites) { [weak self] in
             self?.activePairingToken == token && self?.activePairingHost == id
         }
     }
@@ -2235,7 +2260,8 @@ final class Hosts {
         tailscale: DirectEndpoint? = nil,
         welcome: Companion.Welcome?,
         fallbackName: String,
-        fallbackInfo: AccountComputer.Info
+        fallbackInfo: AccountComputer.Info,
+        seenAt: Date = Date()
     ) throws {
         guard pairingCredentialIsCurrent else { throw CancellationError() }
         // Refuse to overwrite an unreadable local directory with only the new entry.
@@ -2251,11 +2277,16 @@ final class Hosts {
             if !welcome.platform.isEmpty { resolvedInfo.platform = welcome.platform }
             if !welcome.runnerVersion.isEmpty { resolvedInfo.runnerVersion = welcome.runnerVersion }
         }
-        var updatedPaired = paired
-        updatedPaired.name = resolvedName
+        let preservedPairedAt = previousKey?.pairedAt ?? paired.pairedAt
+        let updatedPaired = PairedComputer(
+            privateKey: paired.privateKey,
+            publicKey: paired.publicKey,
+            name: resolvedName,
+            pairedAt: preservedPairedAt
+        )
 
         var nextLocal = localDirectory
-        let nowISO = ISO8601DateFormatter().string(from: paired.pairedAt)
+        let nowISO = ISO8601DateFormatter().string(from: seenAt)
         let initialSetup = nextLocal.computers[paired.fingerprint] == nil
         let initialLAN = lan ?? (initialSetup ? welcome?.lan : nil)
         let initialTailscale = tailscale ?? (initialSetup ? welcome?.tailscale : nil)
@@ -2266,7 +2297,7 @@ final class Hosts {
             relay: relay,
             lan: initialLAN.flatMap { $0.isValid ? LearnedEndpoint(endpoint: $0) : nil },
             tailscale: initialTailscale.flatMap { $0.isValid ? LearnedEndpoint(endpoint: $0) : nil },
-            pairedAt: paired.pairedAt,
+            pairedAt: preservedPairedAt,
             lastSeenAt: nowISO
         )
 

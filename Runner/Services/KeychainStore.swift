@@ -54,14 +54,17 @@ enum ComputerFingerprint {
 struct KeychainStore {
     enum StoreError: Error, Equatable { case status(OSStatus), invalidKey }
     private let service: String
+    private let copyItem: @Sendable (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
     private let updateItem: @Sendable (CFDictionary, CFDictionary) -> OSStatus
     private let deleteItem: @Sendable (CFDictionary) -> OSStatus
     init(
         service: String = "com.wycstudios.runner.ios.credentials",
+        copyItem: @escaping @Sendable (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = SecItemCopyMatching,
         updateItem: @escaping @Sendable (CFDictionary, CFDictionary) -> OSStatus = SecItemUpdate,
         deleteItem: @escaping @Sendable (CFDictionary) -> OSStatus = SecItemDelete
     ) {
         self.service = service
+        self.copyItem = copyItem
         self.updateItem = updateItem
         self.deleteItem = deleteItem
     }
@@ -112,7 +115,7 @@ struct KeychainStore {
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let status = copyItem(query as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess else { throw StoreError.status(status) }
         guard let data = result as? Data else { throw StoreError.status(errSecDecode) }
