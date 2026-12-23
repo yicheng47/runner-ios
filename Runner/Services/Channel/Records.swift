@@ -35,6 +35,10 @@ struct Records: CustomStringConvertible {
         offset = 0
     }
 
+    mutating func discardUnsentOutgoing() {
+        if offset == 0 { outgoing = nil }
+    }
+
     mutating func nextFrame() throws -> Data? {
         let record: Data
         if owed > 0 && (owed >= ChannelLimits.creditThreshold || owedCost >= ChannelLimits.creditThreshold) {

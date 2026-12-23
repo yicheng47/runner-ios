@@ -57,6 +57,10 @@ final class TerminalSession {
     private var lastAttachControl: Companion.ControlMode = .take
     private var receivedControl = false
     private var pendingManualAttach = false
+    private var suspendedInBackground = false
+    private var automaticAttachControl: Companion.ControlMode {
+        (pendingManualAttach || heldControl || (!receivedControl && lastAttachControl == .take)) ? .take : .ifFree
+    }
     private struct PendingStartupActivity {
         let offset: Int
         let seq: UInt64
@@ -97,7 +101,7 @@ final class TerminalSession {
     @ObservationIgnored var returnToLatest: (() -> Void)?
     var canInput: Bool { state == .connected && isAttached && !resumingAttach && controller == .you && !closed }
     var canTakeControl: Bool {
-        state == .connected && isAttached && !resumingAttach && !closed && seq != nil && !snapshotting && !awaitingResize && controller != .you
+        state == .connected && isAttached && !resumingAttach && !closed && seq != nil && !snapshotting && !awaitingResize && (receivedControl || controller != .none) && controller != .you
     }
     /// The phone had control and nothing has taken it away: the connection or the attach is coming back.
     var inputPaused: Bool {
@@ -109,6 +113,7 @@ final class TerminalSession {
     func attach(columns: Int, rows: Int) {
         if !wantsAttachment {
             pendingManualAttach = true
+            suspendedInBackground = false
             if sessionStopped != true { closed = false }
         }
         wantsAttachment = true
@@ -126,14 +131,19 @@ final class TerminalSession {
             return
         }
         isAttached = true
-        requestAttach(control: .take)
+        requestAttach(control: automaticAttachControl)
     }
     func sessionStatus(stopped: Bool) {
+        let wasStopped = sessionStopped == true
         sessionStopped = stopped; sessionStatusCurrent = true
         if stopped { markClosed() }
         else if closed || !isAttached {
+            let reopened = (closed || wasStopped) && !suspendedInBackground
             closed = false
-            if wantsAttachment, state == .connected { isAttached = true; requestAttach(control: .take) }
+            if wantsAttachment, state == .connected {
+                isAttached = true
+                requestAttach(control: reopened ? .take : automaticAttachControl)
+            }
         }
     }
     func setCanResume(_ supported: Bool) {
@@ -151,7 +161,7 @@ final class TerminalSession {
         cancelCommands()
         releaseReceipts()
         isAttached = true
-        let control: Companion.ControlMode = (pendingManualAttach || heldControl || (!receivedControl && lastAttachControl == .take)) ? .take : .ifFree
+        let control = automaticAttachControl
         if canResume, let resumeSeq = seq, !snapshotting, !awaitingResize, !pendingManualAttach {
             requestResumeAttach(control: control, resumeSeq: resumeSeq)
         } else {
@@ -218,6 +228,7 @@ final class TerminalSession {
     }
     func takeControl() {
         guard canTakeControl else { return }
+        suspendedInBackground = false
         let id = id, cols = UInt16(desiredColumns), rows = UInt16(desiredRows)
         enqueue { .takeControl(.init(id: $0, session: id, cols: cols, rows: rows)) }
     }
@@ -227,6 +238,7 @@ final class TerminalSession {
         heldControl = false
         lastNonNoneController = .none
         pendingManualAttach = false
+        suspendedInBackground = false
         resumingAttach = false
         releaseAttachment()
         onRetentionChange?()
@@ -250,7 +262,7 @@ final class TerminalSession {
         }
         else if !wasReady, wantsAttachment, sessionStopped != true {
             isAttached = true
-            let control: Companion.ControlMode = (pendingManualAttach || heldControl || (!receivedControl && lastAttachControl == .take)) ? .take : .ifFree
+            let control = automaticAttachControl
             if canResume, let resumeSeq = seq, !snapshotting, !awaitingResize, !pendingManualAttach {
                 requestResumeAttach(control: control, resumeSeq: resumeSeq)
                 return commands
@@ -262,6 +274,13 @@ final class TerminalSession {
         return nil
     }
     func suspend(preservingTerminalError: Bool = false) {
+        heldControl = false
+        if lastNonNoneController == .you {
+            lastNonNoneController = .none
+        }
+        pendingManualAttach = false
+        suspendedInBackground = true
+        lastAttachControl = .ifFree
         if preservingTerminalError && state.isTerminalError {
             connectionChanged(state)
         } else {
@@ -365,7 +384,7 @@ final class TerminalSession {
         case .resized(let size):
             guard !snapshotting, let seq,
                   awaitingResize ? size.seq == seq && Int(size.cols) == columns && Int(size.rows) == rows : size.seq == seq + 1 else { resync(applied); return }
-            error = nil; awaitingResize = false; receivedControl = true; self.seq = size.seq; columns = Int(size.cols); rows = Int(size.rows); controller = size.controller.effective
+            error = nil; awaitingResize = false; receivedControl = true; suspendedInBackground = false; self.seq = size.seq; columns = Int(size.cols); rows = Int(size.rows); controller = size.controller.effective
             if tracksStartupActivity, var tracker = activityTracker {
                 let nextActivity = tracker.applyResized(seq: size.seq, columns: columns, rows: rows)
                 activityTracker = tracker

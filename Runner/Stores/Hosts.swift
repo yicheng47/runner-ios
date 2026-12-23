@@ -364,6 +364,7 @@ final class Hosts {
     @ObservationIgnored private(set) var active = false
     @ObservationIgnored private(set) var sceneActive = true
     @ObservationIgnored private var lifecycle: Task<Void, Never>?
+    @ObservationIgnored private var pendingStopsDone: Task<Void, Never>?
     @ObservationIgnored private var lifecycleToken: UInt64 = 0
     @ObservationIgnored private var lifecycleActive = false
     private(set) var networkGeneration: UInt64 = 0
@@ -1183,7 +1184,8 @@ final class Hosts {
         lifecycleToken += 1
         lifecycleActive = false
     }
-    private func restartLifecycle(active value: Bool) {
+    @discardableResult
+    private func restartLifecycle(active value: Bool, backgroundSuspend: Bool = false) -> Task<Void, Never> {
         let activating = value && !active
         active = value
         if activating {
@@ -1201,7 +1203,56 @@ final class Hosts {
         let token = lifecycleToken
         let willPoll = value && account.credential != nil
         lifecycleActive = willPoll
-        lifecycle = Task { [weak self] in
+        if !value {
+            let pairingStoreToStop = activePairingStore
+            activePairingStore = nil
+            activePairingHost = nil
+            repairingSessionsHost = nil
+            activePairingToken += 1
+            if case .pairing = pairingAttempt { pairingAttempt = .idle }
+            let openID = openSessionsHost
+            var stopTasks: [Task<Void, Never>] = []
+            if let pairingStoreToStop {
+                stopTasks.append(pairingStoreToStop.beginStop(releaseState: true))
+            }
+            for host in computers {
+                if host.isRunning {
+                    let release = HostID(rawValue: host.computer.id) != openID
+                    let cleanClose = backgroundSuspend && !release
+                    stopTasks.append(host.beginStop(releaseState: release, cleanClose: cleanClose))
+                } else {
+                    if backgroundSuspend && HostID(rawValue: host.computer.id) == openID {
+                        host.suspendTerminalsForBackground()
+                    }
+                    if let pending = host.pendingStopTask {
+                        stopTasks.append(pending)
+                    }
+                }
+            }
+            stopTasks.append(contentsOf: pendingStops.values)
+            let stopsDone = Task {
+                await withTaskGroup(of: Void.self) { group in
+                    for task in stopTasks {
+                        group.addTask { await task.value }
+                    }
+                }
+            }
+            pendingStopsDone = stopsDone
+            let task = Task { [weak self] in
+                defer {
+                    if let self, self.lifecycleToken == token {
+                        self.lifecycleActive = false
+                    }
+                }
+                await stopsDone.value
+                await previous?.value
+            }
+            lifecycle = task
+            return stopsDone
+        }
+
+        pendingStopsDone = nil
+        let task = Task { [weak self] in
             defer {
                 if let self, self.lifecycleToken == token {
                     self.lifecycleActive = false
@@ -1209,52 +1260,26 @@ final class Hosts {
             }
             await previous?.value
             guard let self, !Task.isCancelled else { return }
-            if value { self.account.retrySignOuts() }
+            self.account.retrySignOuts()
             guard !Task.isCancelled else { return }
-            if !value {
-                let pairingStoreToStop = self.activePairingStore
-                self.activePairingStore = nil
-                self.activePairingHost = nil
-                self.repairingSessionsHost = nil
-                self.activePairingToken += 1
-                if case .pairing = self.pairingAttempt { self.pairingAttempt = .idle }
-                let openID = self.openSessionsHost
-                let running = self.computers.filter(\.isRunning)
-                let pending = self.computers.filter { !$0.isRunning && $0.hasPendingStop }
-                let trackedStops = Array(self.pendingStops.values)
-                await withTaskGroup(of: Void.self) { group in
-                    if let pairingStoreToStop {
-                        group.addTask { await pairingStoreToStop.stop(releaseState: true) }
-                    }
-                    for host in running {
-                        let release = HostID(rawValue: host.computer.id) != openID
-                        group.addTask { await host.stop(releaseState: release) }
-                    }
-                    for host in pending {
-                        group.addTask { await host.waitForStop() }
-                    }
-                    for task in trackedStops {
-                        group.addTask { await task.value }
-                    }
-                }
-            } else {
-                self.seedLocalComputersIfNeeded()
-                if let openID = self.openSessionsHost, let openHost = self.computer(openID), !openHost.isRunning {
-                    let hasDirect = self.effectiveRoutes(for: openID).contains { $0 != .relay }
-                    if openHost.state == .localNetworkDenied || (hasDirect && (openHost.state == .notFound || openHost.state == .signedOut)) {
-                        openHost.clearRecoverableError(includeAccountErrors: hasDirect)
-                    }
-                }
-                // A slow or failed directory call must not hold up the open computer this launch already knows.
-                self.reconcileConnections()
-                self.refreshVisibleRoutes()
-                while !Task.isCancelled, self.active, self.account.credential != nil {
-                    await self.refreshComputers()
-                    guard !Task.isCancelled, self.active, self.account.credential != nil else { break }
-                    do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            self.seedLocalComputersIfNeeded()
+            if let openID = self.openSessionsHost, let openHost = self.computer(openID), !openHost.isRunning {
+                let hasDirect = self.effectiveRoutes(for: openID).contains { $0 != .relay }
+                if openHost.state == .localNetworkDenied || (hasDirect && (openHost.state == .notFound || openHost.state == .signedOut)) {
+                    openHost.clearRecoverableError(includeAccountErrors: hasDirect)
                 }
             }
+            // A slow or failed directory call must not hold up the open computer this launch already knows.
+            self.reconcileConnections()
+            self.refreshVisibleRoutes()
+            while !Task.isCancelled, self.active, self.account.credential != nil {
+                await self.refreshComputers()
+                guard !Task.isCancelled, self.active, self.account.credential != nil else { break }
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            }
         }
+        lifecycle = task
+        return task
     }
     func probeConnections(for expectedHost: HostID? = nil) async {
         guard active, let openID = openSessionsHost else { return }
@@ -1412,9 +1437,19 @@ final class Hosts {
         scheduleConnectionProbe()
         refreshDirectReachability()
     }
+    @discardableResult
+    func beginBackgroundSuspend() -> Task<Void, Never> {
+        if active {
+            return restartLifecycle(active: false, backgroundSuspend: true)
+        }
+        return pendingStopsDone ?? Task {}
+    }
+
     func suspend() async {
-        setActive(false)
-        await lifecycle?.value
+        let stops = beginBackgroundSuspend()
+        let suspendedLifecycle = lifecycle
+        await stops.value
+        await suspendedLifecycle?.value
     }
     private func ensureLocalDirectoryLoaded() throws {
         guard !localDirectoryLoaded else { return }

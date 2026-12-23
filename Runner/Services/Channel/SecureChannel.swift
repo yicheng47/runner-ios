@@ -70,6 +70,12 @@ struct SecureChannel: CustomStringConvertible, CustomDebugStringConvertible {
         state = .transport(records, pendingKey: pendingKey)
     }
 
+    mutating func discardUnsentOutgoing() {
+        guard case .transport(var records, let pendingKey) = state else { return }
+        records.discardUnsentOutgoing()
+        state = .transport(records, pendingKey: pendingKey)
+    }
+
     mutating func nextFrame() throws -> Data? {
         guard case .transport(var records, let pendingKey) = state else { throw ChannelReject.badHandshake }
         do {

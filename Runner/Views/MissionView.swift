@@ -5,7 +5,6 @@ struct MissionView: View {
     @Environment(Hosts.self) private var store
     @Environment(\.dismiss) private var dismiss
     let id: MissionID
-    @State private var openedSlots: Set<SlotID> = []
     @State private var selectedSlot: SlotID?
     @State private var composer = MissionComposer()
     @FocusState private var composing: Bool
@@ -41,13 +40,12 @@ struct MissionView: View {
                     .padding(.horizontal, 16).padding(.bottom, 8).accessibilityIdentifier("mission.actionError")
             }
             ZStack {
-                if selectedSlot == nil { feed(mission, host) }
-                ForEach(mission.slots.filter { openedSlots.contains($0.id) || $0.id == selectedSlot }) { slot in
-                    if let session = store.session(slot.sessionID) {
-                        let visible = slot.id == selectedSlot
-                        TerminalPane(session: session, isVisible: visible, onResume: { perform(.resume, host, session: session.id.local) }).id(session.id)
-                            .opacity(visible ? 1 : 0).allowsHitTesting(visible).accessibilityHidden(!visible)
-                    }
+                if selectedSlot == nil {
+                    feed(mission, host)
+                } else if let slot = mission.slots.first(where: { $0.id == selectedSlot }),
+                          let session = store.session(slot.sessionID) {
+                    TerminalPane(session: session, onResume: { perform(.resume, host, session: session.id.local) })
+                        .id(session.id)
                 }
             }
         }
@@ -71,7 +69,6 @@ struct MissionView: View {
             if let sessionID = selectedSessionID(in: mission) {
                 store.beginViewing(sessionID, token: viewingToken)
             }
-            if let selectedSlot { openedSlots.insert(selectedSlot) }
         }
         .onChange(of: selectedSessionID(in: mission)) { oldSession, newSession in
             if let oldSession { store.endViewing(oldSession, token: viewingToken) }
@@ -146,7 +143,6 @@ struct MissionView: View {
     }
     private func close() { withAnimation(.easeOut(duration: 0.15)) { menu = nil } }
     private func select(_ slot: SlotID?) {
-        if let slot { openedSlots.insert(slot) }
         selectedSlot = slot
         composing = false
     }

@@ -415,7 +415,7 @@ struct HostRecoveryTests {
         host.start()
         try await waitUntil { await conn.heldIDs(named: "attach").count == 1 }
         try await Task.sleep(for: .milliseconds(35))
-        #expect(await conn.requests.map(\.tag) == ["attach(shell,resume:42,control:take)"], "overview must wait for held terminal resume")
+        #expect(await conn.requests.map(\.tag) == ["attach(shell,resume:42,control:ifFree)"], "overview must wait for held terminal resume")
 
         // Events keep being handled while recovery waits on terminal resume.
         await conn.send(.latency(11))
@@ -429,6 +429,8 @@ struct HostRecoveryTests {
         try await Task.sleep(for: .milliseconds(25))
         #expect(terminal.revision == revisionBefore)
         #expect(terminal.replay == replayBefore)
+        #expect(!terminal.canInput && !terminal.canTakeControl && terminal.controller == .none, "background-suspend resume waits for replayed Resized instead of flashing .you")
+        await conn.sendMessage(.resized(.init(session: "shell", seq: 43, cols: 60, rows: 24, controller: .you)))
         #expect(terminal.canInput)
         #expect(await conn.requests.filter { $0.name == "follow" || $0.name == "feed" }.isEmpty, "feeds must wait for overview")
 
@@ -438,7 +440,7 @@ struct HostRecoveryTests {
 
         let order = recoveryOrder(from: await conn.requests)
         #expect(order == [
-            "attach(shell,resume:42,control:take)",
+            "attach(shell,resume:42,control:ifFree)",
             "overview",
             "follow(562)",
             "feed(562,before:nil)",
@@ -808,6 +810,9 @@ struct HostRecoveryTests {
 
             // Now complete attempt 2's attach and verify full recovery + preserved subscription.
             try await conn.resolveHeld(id: freshAttachID)
+            if viaStopStart {
+                await conn.sendMessage(.resized(.init(session: "shell", seq: 43, cols: 60, rows: 24, controller: .you)))
+            }
             try await waitUntil {
                 host.overview?.sessions["shortcuts"]?.title == "Fresh Overview Title"
                     && host.feeds["562"]?.contains(where: { $0.id == "fresh-1" }) == true

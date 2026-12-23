@@ -80,12 +80,16 @@ protocol CompanionConnection: Sendable {
     func probeActiveRoute(_ route: RouteKind, timeout: Double) async -> DirectProbeResult?
     func notifyPolicyChanged() async
     func stop(detaching: [String]) async
+    func stop(detaching: [String], cleanClose: Bool) async
 }
 
 extension CompanionConnection {
     func probe() async {}
     func probeActiveRoute(_ route: RouteKind, timeout: Double) async -> DirectProbeResult? { nil }
     func notifyPolicyChanged() async {}
+    func stop(detaching: [String], cleanClose: Bool) async {
+        await stop(detaching: detaching)
+    }
 }
 
 enum HostEvent: Sendable {
@@ -263,6 +267,7 @@ actor HostClient: CompanionConnection {
         case switched(EstablishedRoute)
         case routeDisabled(skipRoute: RouteKind?, localInitiated: Bool)
         case paused
+        case stopped
         case failed(RouteFailure)
     }
 
@@ -315,6 +320,8 @@ actor HostClient: CompanionConnection {
     private var sendingMessage = false
     private var sendingPingID: UInt64?
     private var writer: (id: UInt64, task: Task<Void, Never>)?
+    private var flushingDetach = false
+    private var detachProgressWaiter: CheckedContinuation<Void, Never>?
     private var channelProgress: UInt64 = 0
     private var nextWriter: UInt64 = 0
     private enum Delivery: Sendable {
@@ -356,6 +363,7 @@ actor HostClient: CompanionConnection {
     #if DEBUG
     private var writeObserver: (blocked: Bool, action: @Sendable () async -> Void)?
     func observeNextWrite(blocked: Bool, _ observe: @escaping @Sendable () async -> Void) { writeObserver = (blocked, observe) }
+    var hasPendingChannelOutgoingMessage: Bool { channel?.hasOutgoingMessage == true }
     #endif
 
     init(
@@ -681,6 +689,9 @@ actor HostClient: CompanionConnection {
                 if !shouldContinue { break runLoop }
                 continue runLoop
 
+            case .stopped:
+                break runLoop
+
             case .failed(let rawFailure):
                 let reconnectImmediately = immediateReconnectAfterProbe
                 immediateReconnectAfterProbe = false
@@ -739,25 +750,27 @@ actor HostClient: CompanionConnection {
             }
         }
 
-        let activeToShutdown = activeRoute
-        let writing = resetChannel()
-        retryDeadline = nil
-        relayRetryDeadline = nil
-        pendingRouteClose?.cancel()
-        pendingRouteClose = nil
-        if let closing = closingRoute {
-            closingRoute = nil
-            await closing.shutdown()
+        if !stopped {
+            let activeToShutdown = activeRoute
+            let writing = resetChannel()
+            retryDeadline = nil
+            relayRetryDeadline = nil
+            pendingRouteClose?.cancel()
+            pendingRouteClose = nil
+            if let closing = closingRoute {
+                closingRoute = nil
+                await closing.shutdown()
+            }
+            if let stray = pendingSwitch {
+                pendingSwitch = nil
+                await disposePendingHigher(stray.pendingHigher)
+                await disposeRoute(stray.route, target: stray.target)
+            }
+            await activeToShutdown?.shutdown()
+            await shutdownAllRoutes()
+            await writing?.value
+            await drainDeliveries()
         }
-        if let stray = pendingSwitch {
-            pendingSwitch = nil
-            await disposePendingHigher(stray.pendingHigher)
-            await disposeRoute(stray.route, target: stray.target)
-        }
-        await activeToShutdown?.shutdown()
-        await shutdownAllRoutes()
-        await writing?.value
-        await drainDeliveries()
     }
 
     private func runConnectedLoop(
@@ -767,9 +780,17 @@ actor HostClient: CompanionConnection {
         deliver: @escaping @Sendable (HostEvent) async -> Void
     ) async -> LoopTermination {
         do {
-            while !stopped && !Task.isCancelled {
+            while (!stopped || flushingDetach) && !Task.isCancelled {
                 let frame = try await route.receive()
-                try check(token)
+                guard token == generation, (!stopped || flushingDetach), !Task.isCancelled else {
+                    throw RouteFailure(state: .reconnecting)
+                }
+                if flushingDetach {
+                    _ = try channel!.receive(frame)
+                    channelProgress += 1
+                    wakeDetachFlush()
+                    continue
+                }
                 resetLiveness(token)
                 let event = try channel!.receive(frame)
                 channelProgress += 1
@@ -823,6 +844,9 @@ actor HostClient: CompanionConnection {
                 }
                 wakeWriter(token)
             }
+            if stopped {
+                return .stopped
+            }
             if let switched = pendingSwitch {
                 pendingSwitch = nil
                 return .switched(switched)
@@ -833,6 +857,12 @@ actor HostClient: CompanionConnection {
             }
             return .failed(RouteFailure(state: .disconnected))
         } catch {
+            if flushingDetach {
+                endDetachFlush()
+            }
+            if stopped {
+                return .stopped
+            }
             if let switched = pendingSwitch {
                 pendingSwitch = nil
                 return .switched(switched)
@@ -2330,6 +2360,7 @@ actor HostClient: CompanionConnection {
             waiter.resolve(.unreachable("Couldn’t verify Runner relay connection."))
         }
         echoLogDeadline?.cancel(); echoLogDeadline = nil; echo = EchoLatency()
+        endDetachFlush()
         writer?.task.cancel(); writer = nil
         outgoing = []; queuedBytes = 0; sendingMessage = false; sendingPingID = nil; channel = nil; channelProgress = 0
         failPending()
@@ -2728,11 +2759,48 @@ actor HostClient: CompanionConnection {
     }
 
     func stop(detaching sessions: [String]) async {
+        await stop(detaching: sessions, cleanClose: false)
+    }
+
+    func stop(detaching sessions: [String], cleanClose: Bool) async {
         resetDirectRetries()
         stopped = true; ready = false; policyEpoch &+= 1; failPending()
         wakeBackoff = false; retryDeadline = nil; relayRetryDeadline = nil; backoffSleep?.cancel(); backoffSleep = nil
         higherProbeTimer?.cancel(); higherProbeTimer = nil
         higherProbeTask?.cancel(); higherProbeTask = nil
+
+        if cleanClose {
+            // Preserve the route's clean close handshake and settle window without sending Detach
+            // so the host parks streams in LingerStore and releases control immediately.
+            let stray = pendingSwitch
+            pendingSwitch = nil
+            let routeToClose = activeRoute ?? closingRoute
+            if pendingRouteClose == nil, let routeToClose {
+                beginRouteClose(routeToClose)
+            }
+            let writing = resetChannel()
+            retryDeadline = nil
+            relayRetryDeadline = nil
+            if let stray {
+                await disposePendingHigher(stray.pendingHigher)
+                await disposeRoute(stray.route, target: stray.target)
+            }
+            if let routeToClose {
+                await finishPendingClose(fallback: routeToClose, clean: true)
+                await routeToClose.shutdown()
+            } else if let closeTask = pendingRouteClose {
+                await closeTask.value
+                if pendingRouteClose == closeTask {
+                    pendingRouteClose = nil
+                    closingRoute = nil
+                }
+            }
+            await shutdownAllRoutes()
+            await writing?.value
+            await drainDeliveries()
+            return
+        }
+
         pendingRouteClose?.cancel(); pendingRouteClose = nil
         if let closing = closingRoute {
             closingRoute = nil
@@ -2744,18 +2812,33 @@ actor HostClient: CompanionConnection {
             await disposeRoute(stray.route, target: stray.target)
         }
         outgoing = []; queuedBytes = 0; sendingPingID = nil
-        if channel != nil, channel?.hasOutgoingMessage == false, writer == nil, !sessions.isEmpty, let route = activeRoute {
+        if channel != nil, !sessions.isEmpty, let route = activeRoute {
             let token = generation
-            for session in sessions { let id = nextID; nextID += 1; try? enqueue(.detach(.init(id: id, session: session))) }
+            flushingDetach = true
             let deadline = Task {
                 do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
-                if self.generation == token { await route.close() }
+                await self.expireDetachFlush(token: token, route: route)
             }
-            nextWriter += 1
-            let detachWriter = Task { _ = try? await self.writeFrames(token) }
-            writer = (nextWriter, detachWriter)
-            await detachWriter.value
-            deadline.cancel()
+            defer {
+                deadline.cancel()
+                endDetachFlush()
+            }
+            if let activeWriter = writer {
+                writer = nil
+                activeWriter.task.cancel()
+                await activeWriter.task.value
+            }
+            if generation == token, flushingDetach, channel != nil, activeRoute != nil {
+                channel?.discardUnsentOutgoing()
+                sendingMessage = channel?.hasOutgoingMessage == true
+                sendingPingID = nil
+                outgoing = []; queuedBytes = 0
+                for session in sessions { let id = nextID; nextID += 1; try? enqueue(.detach(.init(id: id, session: session))) }
+                nextWriter += 1
+                let detachWriter = Task { await self.flushDetaches(token: token) }
+                writer = (nextWriter, detachWriter)
+                await detachWriter.value
+            }
         }
         let activeToShutdown = activeRoute
         let writing = resetChannel()
@@ -2765,6 +2848,61 @@ actor HostClient: CompanionConnection {
         await shutdownAllRoutes()
         await writing?.value
         await drainDeliveries()
+    }
+
+    private func flushDetaches(token: UInt64) async {
+        while generation == token, flushingDetach, channel != nil, activeRoute != nil, !Task.isCancelled {
+            let startProgress = channelProgress
+            let blocked: Bool
+            do {
+                blocked = try await writeFrames(token)
+            } catch {
+                return
+            }
+            guard generation == token, flushingDetach, channel != nil, activeRoute != nil, !Task.isCancelled else {
+                return
+            }
+            if !blocked && outgoing.isEmpty && !sendingMessage {
+                return
+            }
+            if startProgress != channelProgress {
+                continue
+            }
+            await waitForDetachProgress(token: token, since: startProgress)
+        }
+    }
+
+    private func waitForDetachProgress(token: UInt64, since progress: UInt64) async {
+        guard generation == token, flushingDetach, channelProgress == progress, !Task.isCancelled else { return }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard self.generation == token, self.flushingDetach, self.channelProgress == progress, !Task.isCancelled else {
+                    continuation.resume()
+                    return
+                }
+                self.detachProgressWaiter?.resume()
+                self.detachProgressWaiter = continuation
+            }
+        } onCancel: {
+            Task { await self.wakeDetachFlush() }
+        }
+    }
+
+    private func wakeDetachFlush() {
+        let waiter = detachProgressWaiter
+        detachProgressWaiter = nil
+        waiter?.resume()
+    }
+
+    private func endDetachFlush() {
+        flushingDetach = false
+        wakeDetachFlush()
+    }
+
+    private func expireDetachFlush(token: UInt64, route: any ChannelRoute) async {
+        guard generation == token else { return }
+        endDetachFlush()
+        await route.close()
     }
 }
 

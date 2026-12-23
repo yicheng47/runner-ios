@@ -2490,7 +2490,8 @@ final class HostStore {
     func beginStop(
         releaseState: Bool = false,
         preserveTerminalError: Bool = false,
-        forceConnectionStop: Bool = true
+        forceConnectionStop: Bool = true,
+        cleanClose: Bool = false
     ) -> Task<Void, Never> {
         epoch += 1
         pairingEpoch = nil
@@ -2503,16 +2504,18 @@ final class HostStore {
         }
         activeRoute = nil; latencyMs = nil; features = []; firstOverviewPending = false; overviewCurrent = false; ackedViewedEpochs = [:]; catalogRequested = false; catalogFetchTask?.task.cancel(); catalogFetchTask = nil; isLoadingCatalog = false; catalogError = nil; resumingChats = []; archivingChats = []; archivingMissions = []; pendingDeletedProjectShells = [:]; homeFolder = nil; homeTask?.task.cancel(); homeTask = nil; folderAliases = [:]; checkedAliasKeys = []
         clearAllStartingTransitions()
-        let attached = terminals.values.filter(\.isAttached).map(\.id)
+        let attached = cleanClose ? [] : terminals.values.filter(\.isAttached).map(\.id)
         for terminal in terminals.values { terminal.suspend(preservingTerminalError: preserveTerminalError) }
         if releaseState { releaseCachedState() }
         let previousRun = runTask
         let hadTransport = transportStarted
         runTask = nil
         transportStarted = false
-        previousRun?.cancel()
-        if !hadTransport && (previousRun != nil || !forceConnectionStop) {
-            return stopTask ?? Task {}
+        if !hadTransport {
+            previousRun?.cancel()
+            if previousRun != nil || !forceConnectionStop {
+                return stopTask ?? Task {}
+            }
         }
         let previousStop = stopTask
         stopToken += 1
@@ -2520,7 +2523,8 @@ final class HostStore {
         let connection = connection
         let task = Task { [weak self] in
             await previousStop?.value
-            await connection.stop(detaching: attached)
+            await connection.stop(detaching: attached, cleanClose: cleanClose)
+            previousRun?.cancel()
             await previousRun?.value
             if let self, self.stopToken == token {
                 self.stopTask = nil
@@ -2530,8 +2534,19 @@ final class HostStore {
         return task
     }
 
-    func stop(releaseState: Bool = false, preserveTerminalError: Bool = false) async {
-        await beginStop(releaseState: releaseState, preserveTerminalError: preserveTerminalError, forceConnectionStop: true).value
+    func suspendTerminalsForBackground() {
+        for terminal in terminals.values {
+            terminal.suspend(preservingTerminalError: true)
+        }
+    }
+
+    func stop(releaseState: Bool = false, preserveTerminalError: Bool = false, cleanClose: Bool = false) async {
+        await beginStop(
+            releaseState: releaseState,
+            preserveTerminalError: preserveTerminalError,
+            forceConnectionStop: true,
+            cleanClose: cleanClose
+        ).value
     }
 
     func waitForStop() async {

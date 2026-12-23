@@ -295,6 +295,94 @@ import UIKit
         #expect(await markViewedSessions(on: connection) == ["562-coder", "562-reviewer"])
     }
 
+    @Test func missionViewUnmountsHiddenSlotsAndDetachesOnSwitchToFeedOrAnotherMember() async throws {
+        var overview = MockData.overview(for: mac)
+        overview.sessions["562-coder"]?.status = WireValue(.idle)
+        overview.sessions["562-reviewer"]?.status = WireValue(.idle)
+
+        let connection = MockConnection(overview: overview)
+        let account = try await MockAccount([
+            .init(id: mac, name: "MacBook Pro", overview: overview)
+        ]) { _ in connection }.start()
+        defer { account.finish() }
+
+        let store = account.hosts
+        let host = try #require(store.computer(mac))
+        let missionID = MissionID(host: mac, local: "562")
+
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousKey = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        window.rootViewController = UIHostingController(rootView: MissionView(id: missionID).environment(store))
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previousKey?.makeKey()
+        }
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(60))
+
+        func attachSessions() async -> [String] {
+            await connection.messages.compactMap { if case .attach(let req) = $0 { req.session } else { nil } }
+        }
+        func detachSessions() async -> [String] {
+            await connection.messages.compactMap { if case .detach(let req) = $0 { req.session } else { nil } }
+        }
+        func pickMissionView(_ itemID: String) async throws {
+            let viewsButton = try #require(findElement(in: window, id: "mission.views"))
+            #expect(viewsButton.accessibilityActivate())
+            window.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(40))
+            let item = try #require(findElement(in: window, id: itemID))
+            #expect(item.accessibilityActivate())
+            window.layoutIfNeeded()
+        }
+
+        let coderTerminal = host.terminal("562-coder")
+        let reviewerTerminal = host.terminal("562-reviewer")
+
+        // Switch Feed -> @coder: mounts @coder and attaches after layout settle.
+        try await pickMissionView("mission.view.coder")
+        for _ in 0..<200 where !(await attachSessions().contains("562-coder")) || !coderTerminal.canInput {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await attachSessions() == ["562-coder"])
+        #expect(coderTerminal.isAttached && coderTerminal.canInput && coderTerminal.hasMountedRenderer)
+
+        // Switch @coder -> @reviewer: unmounts @coder, sends ClientMessage::Detach, and mounts @reviewer.
+        try await pickMissionView("mission.view.reviewer")
+        for _ in 0..<200 {
+            if await detachSessions().contains("562-coder"), await attachSessions().contains("562-reviewer") { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await detachSessions() == ["562-coder"])
+        #expect(!coderTerminal.wantsAttachment && !coderTerminal.isAttached && !coderTerminal.hasMountedRenderer)
+        #expect(reviewerTerminal.isAttached)
+
+        // Wait past the 150 ms delayed attach window: unmounted @coder must never re-attach.
+        try await Task.sleep(for: .milliseconds(220))
+        #expect(await attachSessions() == ["562-coder", "562-reviewer"])
+        #expect(!coderTerminal.isAttached && !coderTerminal.wantsAttachment)
+
+        // Switch @reviewer -> Mission Feed: unmounts @reviewer and sends ClientMessage::Detach.
+        try await pickMissionView("mission.view.feed")
+        for _ in 0..<200 where !(await detachSessions().contains("562-reviewer")) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await detachSessions() == ["562-coder", "562-reviewer"])
+        #expect(!reviewerTerminal.wantsAttachment && !reviewerTerminal.isAttached && !reviewerTerminal.hasMountedRenderer)
+
+        // Switching to @coder and back to Feed BEFORE the 150 ms delayed attach cancels the pending attach.
+        try await pickMissionView("mission.view.coder")
+        try await Task.sleep(for: .milliseconds(30))
+        try await pickMissionView("mission.view.feed")
+        try await Task.sleep(for: .milliseconds(240))
+        #expect(await attachSessions() == ["562-coder", "562-reviewer"])
+        #expect(!coderTerminal.isAttached && !coderTerminal.wantsAttachment)
+    }
+
     @Test func backgroundGraceSuppressesPassiveMarkViewedUntilActiveReturn() async throws {
         var overview = MockData.overview(for: mac)
         overview.sessions["shortcuts"]?.status = WireValue(.idle)
@@ -315,15 +403,12 @@ import UIKit
 
         var lifecycle = SceneLifecycle()
         let grace = BackgroundGrace()
+        defer { grace.end() }
         lifecycle.handleChange(from: .inactive, to: .active, store: store, grace: grace)
 
-        // Go Home into BackgroundGrace: connection stays .connected, but scene is no longer active.
+        // Control Center / app switcher (.inactive): connection stays .connected, but passive markViewed is suppressed.
         lifecycle.handleChange(from: .active, to: .inactive, store: store, grace: grace)
-        lifecycle.handleChange(from: .inactive, to: .background, store: store, grace: grace)
-        defer { grace.end() }
         #expect(host.state == .connected && !store.sceneActive)
-
-        // Reply arrives while backgrounded during grace: stays unread locally and sends no markViewed.
         await connection.status("shortcuts", .working, unread: false)
         await connection.status("shortcuts", .idle, unread: true)
         try await Task.sleep(for: .milliseconds(35))
@@ -331,16 +416,36 @@ import UIKit
         #expect(await markViewedSessions(on: connection).isEmpty)
 
         // Returning to .active reconciles the still-visible chat and sends exactly one markViewed.
-        lifecycle.handleChange(from: .background, to: .inactive, store: store, grace: grace)
-        try await Task.sleep(for: .milliseconds(25))
-        #expect(await markViewedSessions(on: connection).isEmpty, "still inactive before becoming active")
-
         lifecycle.handleChange(from: .inactive, to: .active, store: store, grace: grace)
         #expect(!host.isUnread("shortcuts"))
         for _ in 0..<200 where host.overview?.sessions["shortcuts"]?.unread != false {
             try await Task.sleep(for: .milliseconds(5))
         }
         #expect(await markViewedSessions(on: connection) == ["shortcuts"])
+
+        // Going Home (.background) closes cleanly; returning .background -> .inactive reconnects while keeping markViewed suppressed until .active.
+        lifecycle.handleChange(from: .active, to: .inactive, store: store, grace: grace)
+        lifecycle.handleChange(from: .inactive, to: .background, store: store, grace: grace)
+        #expect(!store.active && !store.sceneActive)
+        for _ in 0..<200 where host.hasPendingStop {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        await connection.update { $0.sessions["shortcuts"]?.unread = true }
+
+        lifecycle.handleChange(from: .background, to: .inactive, store: store, grace: grace)
+        for _ in 0..<200 where host.state != .connected || !host.overviewCurrent {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try await Task.sleep(for: .milliseconds(25))
+        #expect(host.isUnread("shortcuts"))
+        #expect(await markViewedSessions(on: connection) == ["shortcuts"], "still inactive before becoming active")
+
+        lifecycle.handleChange(from: .inactive, to: .active, store: store, grace: grace)
+        #expect(!host.isUnread("shortcuts"))
+        for _ in 0..<200 where host.overview?.sessions["shortcuts"]?.unread != false {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await markViewedSessions(on: connection) == ["shortcuts", "shortcuts"])
     }
 
     @Test func synchronousOverviewChangesBeforeYieldDropStaleQueuedMarkViewedTasks() async throws {
