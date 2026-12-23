@@ -30,15 +30,25 @@ import UIKit
             "signal": .string(signal), "payload": payload
         ]).decode(Companion.FeedEntry.self)
     }
+    private func legacyFeatures() -> [String] {
+        MockConnection.features.filter { $0 != "dismissQuestion" && $0 != "reopenQuestion" }
+    }
     @Test func headerTracksCurrentViewAndAttentionElsewhere() async throws {
         let account = try await started(), hosts = account.hosts, host = try #require(hosts.computer(mac))
         defer { account.finish() }
-        #expect(host.missionHeader("562") == .init(viewName: "Feed", glyph: .answer, otherNeedsYou: true, stopped: false))
-        #expect(host.missionHeader("562", session: "562-coder") == .init(viewName: "@coder", glyph: .working, otherNeedsYou: true, stopped: false))
+        #expect(host.missionHeader("562") == .init(viewName: "Feed", glyph: .answer, otherNeedsYou: true, stopped: false, pendingAskCount: 1))
+        #expect(host.missionHeader("562", session: "562-coder") == .init(viewName: "@coder", glyph: .working, otherNeedsYou: true, stopped: false, pendingAskCount: 1))
         #expect(host.missionHeader("562", session: "562-lead").otherNeedsYou)
+        await account.connection(mac).update {
+            $0.missions[0].asks.append(.init(question: "second-q", from: "reviewer", prompt: "Branch?", choices: nil))
+        }
+        #expect(host.missionHeader("562").pendingAskCount == 2)
+        #expect(host.missionHeader("562").accessibilityState == "2 pending questions")
+        #expect(host.missionHeader("562", session: "562-coder").pendingAskCount == 2)
         await account.connection(mac).update { $0.missions[0].asks = [] }
         #expect(!host.missionHeader("562", session: "562-lead").otherNeedsYou)
         #expect(host.missionHeader("562", session: "562-lead").glyph == .answer)
+        #expect(host.missionHeader("562").pendingAskCount == 0)
         await account.connection(mac).status("562-lead", .idle)
         #expect(host.missionHeader("562").glyph == .working)
         await account.connection(mac).status("562-coder", .idle)
@@ -46,7 +56,7 @@ import UIKit
         #expect(host.missionHeader("562", session: "562-reviewer").glyph == .idle)
         #expect(host.missionHeader("562").accessibilityState == "Idle")
         for handle in ["lead", "coder", "reviewer"] { await account.connection(mac).status("562-" + handle, .stopped) }
-        #expect(host.missionHeader("562") == .init(viewName: "Feed", glyph: .stopped, otherNeedsYou: false, stopped: true))
+        #expect(host.missionHeader("562") == .init(viewName: "Feed", glyph: .stopped, otherNeedsYou: false, stopped: true, pendingAskCount: 0))
         #expect(host.missionHeader("562").accessibilityState == "Stopped")
         #expect(host.missionHeader("562", session: "562-coder").stopped)
         #expect(host.missionHeader("562", session: "562-coder").glyph == .stopped)
@@ -56,8 +66,18 @@ import UIKit
         defer { account.finish() }
         var rows = hosts.missionViewRows(id)
         #expect(rows.map(\.title) == ["Feed", "@lead", "@coder", "@reviewer"])
-        #expect(rows.map(\.detail) == ["3 agents · 1 needs you", "Claude Code · Needs you", "Codex · Working", "Codex · Idle"])
+        #expect(rows.map(\.detail) == ["3 agents · 1 pending question", "Claude Code · Needs you", "Codex · Working", "Codex · Idle"])
         #expect(rows.map { $0.header.glyph } == [.answer, .answer, .working, .idle])
+        #expect(MissionView.viewItemTrailing(for: rows[0], selectedSlot: nil) == .mission(.answer, pendingAsks: 1, selected: true))
+        await account.connection(mac).update {
+            $0.missions[0].asks.append(.init(question: "q2", from: "coder", prompt: "Branch?", choices: nil))
+        }
+        rows = hosts.missionViewRows(id)
+        #expect(rows[0].detail == "3 agents · 2 pending questions")
+        #expect(MissionView.viewItemTrailing(for: rows[0], selectedSlot: rows[2].slot?.id) == .mission(.answer, pendingAsks: 2, selected: false))
+        #expect(MissionView.viewItemTrailing(for: rows[2], selectedSlot: rows[2].slot?.id) == .mission(.working, pendingAsks: 0, selected: true))
+        await account.connection(mac).update { $0.missions[0].asks = [] }
+        #expect(hosts.missionViewRows(id)[0].detail == "3 agents · 1 needs you")
         await account.connection(mac).update { overview in overview.missions[0].members.swapAt(0, 2) }
         await account.connection(mac).status("562-reviewer", .stopped)
         rows = hosts.missionViewRows(id)
@@ -69,14 +89,16 @@ import UIKit
     @Test func choicesAndFreeAnswersAdvanceOnlyWithHostConfirmation() async throws {
         let asks: [Companion.Ask] = [
             .init(question: "first", from: "coder", prompt: "Which?", choices: ["Second", "First", "Third"]),
-            .init(question: "next", from: "reviewer", prompt: "Explain", choices: nil)
+            .init(question: "next", from: "reviewer", prompt: "Explain", choices: nil),
+            .init(question: "later", from: "lead", prompt: "Follow-up", choices: nil)
         ]
         let account = try await started(asks: asks, scripted: true), hosts = account.hosts, connection = account.connection(mac)
         defer { account.finish() }
         let composer = MissionComposer()
         #expect(hosts.openQuestion(for: id)?.id.local == "first")
         #expect(hosts.openQuestion(for: id)?.choices == ["Second", "First", "Third"])
-        #expect(composer.freeQuestion(in: hosts, mission: id) == nil)
+        // Composer targets the oldest open free-text ask across all pending asks, even behind an earlier choice ask.
+        #expect(composer.freeQuestion(in: hosts, mission: id)?.id.local == "next")
         #expect(await hosts.answer(.init(host: mac, local: "first"), choice: "Second"))
         #expect(hosts.openQuestion(for: id)?.id.local == "first")
         await connection.update { $0.missions[0].asks.removeFirst() }
@@ -86,6 +108,8 @@ import UIKit
         guard case .answer(let answer) = await connection.messages.last else { Issue.record("Expected answer request"); return }
         #expect(answer.question == "next" && answer.text == "Typed answer")
         #expect(composer.answer.isEmpty && composer.message == "Saved draft" && composer.recipient?.local == "562-lead")
+        await connection.update { $0.missions[0].asks.removeFirst() }
+        #expect(composer.freeQuestion(in: hosts, mission: id)?.id.local == "later")
         await connection.update { $0.missions[0].asks = [] }
         #expect(composer.freeQuestion(in: hosts, mission: id) == nil)
     }
@@ -409,7 +433,7 @@ import UIKit
         await connection.push(.welcome(.init(version: 1, name: "Mac", runnerVersion: "0.18.0", platform: "macos", features: ["post"])))
         #expect(composer.freeQuestion(in: hosts, mission: id) == nil)
     }
-    @Test func asksAreFeedCardsInPlaceAndStayAnsweredWithTheChosenText() async throws {
+    @Test func asksAreFeedCardsInPlaceAndFoldHumanAnswersWithoutDuplicateBubbles() async throws {
         let asks: [Companion.Ask] = [
             .init(question: "first", from: "lead", prompt: "Ship?", choices: ["Yes"]),
             .init(question: "second", from: "coder", prompt: "Why?", choices: nil)
@@ -430,16 +454,17 @@ import UIKit
         #expect(feed[1].ask?.choices == ["Yes"] && feed[3].ask?.choices == [])
         #expect(feed[1].sender == "lead" && feed[1].recipient == nil && feed[3].sender == "coder")
         await connection.push(.feedAppended(.init(mission: "562", entries: [try entry("6", kind: "answer", text: "Yes", from: "human", question: "first")])))
+        // Loaded folding immediately closes the ask and drops it from pending questions before overview catches up.
         #expect(hosts.feeds[id]?[1].ask?.open == false)
+        #expect(hosts.pendingQuestions(for: id).map(\.id.local) == ["second"])
         await connection.update { $0.missions[0].asks.removeFirst() }
         feed = try #require(hosts.feeds[id])
-        #expect(feed.map(\.text) == ["Before", "Ship?", "Between", "Why?", "After", "Yes"])
+        #expect(feed.map(\.text) == ["Before", "Ship?", "Between", "Why?", "After"])
         #expect(feed[1].ask?.open == false && feed[1].ask?.answer == "Yes")
         #expect(feed[3].ask?.open == true)
-        #expect(feed[5].ask == nil && feed[5].sender == "you" && feed[5].recipient?.local == "562-lead")
         #expect(hosts.openQuestion(for: id)?.id.local == "second")
     }
-    @Test func anOpenAskOlderThanTheFirstPageIsPagedInAtItsPlaceAndStaysAnswered() async throws {
+    @Test func anOpenAskOlderThanTheFirstPageSurfacesOffPageUntilExplicitLoadOlder() async throws {
         let earlier = "2026-10-25T07:00:00Z"
         var entries = try (0..<250).map { try entry(String(format: "e%03d", $0), kind: "message", text: "m\($0)", from: "lead", ts: earlier) }
         entries[120] = try entry("e120", kind: "ask", text: "Old?", from: "lead", question: "old", choices: ["A", "B"], ts: earlier)
@@ -447,26 +472,35 @@ import UIKit
         let hosts = account.hosts, connection = account.connection(mac), host = try #require(hosts.computer(mac))
         defer { account.finish() }
         await host.loadFeed("562")
+        // Initial load fetches only 1 page without unbounded auto-paging; off-page ask surfaces immediately with time == nil.
+        #expect(hosts.feeds[id]?.count == 100 && host.feedBefore["562"] == "e150")
+        let pending = hosts.pendingQuestions(for: id)
+        #expect(pending.count == 1 && pending[0].id.local == "old" && pending[0].isOffPage && pending[0].time == nil)
+        // Explicit olderFeed pages in e120 on demand and transitions the pending ask from off-page to loaded.
+        await host.olderFeed("562")
         var feed = try #require(hosts.feeds[id])
         #expect(feed.count == 200 && host.feedBefore["562"] == "e050")
         #expect(feed.firstIndex { $0.ask?.question.local == "old" } == 70 && feed[70].ask?.open == true && feed[70].time == "07:00")
+        #expect(hosts.pendingQuestions(for: id).first?.feedEventID == feed[70].id)
         await connection.push(.feedAppended(.init(mission: "562", entries: [try entry("e250", kind: "message", text: "Newest", from: "coder", ts: earlier)])))
         #expect(hosts.feeds[id]?.last?.text == "Newest")
         #expect(await hosts.answer(.init(host: mac, local: "old"), choice: "B"))
         feed = try #require(hosts.feeds[id])
         #expect(hosts.openQuestion(for: id) == nil)
-        #expect(feed[70].ask?.open == false && feed[70].ask?.answer == "B" && feed.last?.text == "B" && feed.last?.sender == "you")
+        #expect(feed[70].ask?.open == false && feed[70].ask?.answer == "B" && feed.last?.text == "Newest")
     }
-    @Test func pagingForAnOpenAskStopsAtTheStartOfTheFeed() async throws {
+    @Test func explicitOlderFeedStopsAtTheStartOfTheFeed() async throws {
         let entries = try (0..<150).map { try entry(String(format: "e%03d", $0), kind: "message", text: "m\($0)", from: "lead") }
         let account = try await started(asks: [.init(question: "lost", from: "lead", prompt: "Lost?", choices: nil)], feeds: ["562": .init(entries: entries, before: nil)])
         let host = try #require(account.hosts.computer(mac))
         defer { account.finish() }
         await host.loadFeed("562")
+        #expect(account.hosts.feeds[id]?.count == 100 && host.feedBefore["562"] == "e050")
+        await host.olderFeed("562")
         #expect(account.hosts.feeds[id]?.count == 150 && host.feedBefore["562"] == nil)
         #expect(account.hosts.feeds[id]?.contains { $0.ask != nil } == false)
     }
-    @Test func aCachedOpenAskDoesNotLeaveAGapWhenReopeningAfterMoreThanOnePage() async throws {
+    @Test func aCachedOpenAskCanBeFilledOnDemandWhenReopeningAfterMoreThanOnePage() async throws {
         let ask = try entry("e000", kind: "ask", text: "Old?", from: "lead", question: "old")
         let entries = try [ask] + (1...105).map { try entry(String(format: "e%03d", $0), kind: "message", text: "m\($0)", from: "coder") }
         let account = try await started(asks: [.init(question: "old", from: "lead", prompt: "Old?", choices: ["Yes"])], feeds: ["562": .init(entries: entries, before: nil)])
@@ -475,13 +509,15 @@ import UIKit
         await connection.push(.feedAppended(.init(mission: "562", entries: [ask])))
         #expect(hosts.feeds[id]?.count == 1)
         await host.loadFeed("562")
+        #expect(host.feedBefore["562"] == "e006")
+        await host.olderFeed("562")
         let feed = try #require(hosts.feeds[id])
         #expect(feed.map(\.id.local) == entries.map(\.id))
         #expect(feed[1].text == "m1" && feed.last?.text == "m105")
         #expect(host.feedBefore["562"] == nil)
     }
-    @Test func aClosedAskWithoutAnAnswerEntryIsInertAndAnAnswerClosesItBeforeTheOverview() async throws {
-        let account = try await started(asks: [.init(question: "q", from: "lead", prompt: "Ship?", choices: ["Yes"])]), hosts = account.hosts, connection = account.connection(mac)
+    @Test func olderHostClosedAskWithoutAnAnswerEntryIsInertAndAnAnswerClosesItBeforeTheOverview() async throws {
+        let account = try await started(asks: [.init(question: "q", from: "lead", prompt: "Ship?", choices: ["Yes"])], features: legacyFeatures()), hosts = account.hosts, connection = account.connection(mac)
         defer { account.finish() }
         await connection.push(.feedAppended(.init(mission: "562", entries: [
             try entry("a", kind: "ask", text: "Ship?", from: "lead", question: "q"),
@@ -493,18 +529,21 @@ import UIKit
         let card = try #require(hosts.feeds[id]?.last?.ask)
         #expect(!card.open && card.answer == nil)
     }
-    @Test func answeredAsksStayAsMessagesAndAnswersTargetTheAsker() async throws {
-        let account = try await started(asks: []), hosts = account.hosts
+    @Test func nonHumanAnswersProjectAsSignalsAndPartialHumanAnswersTargetTheAsker() async throws {
+        let account = try await started(asks: [.init(question: "partial-q", from: "reviewer", prompt: "Ship?", choices: ["Yes"])]), hosts = account.hosts
         defer { account.finish() }
         await account.connection(mac).push(.feedAppended(.init(mission: "562", entries: [
-            try entry("a", kind: "ask", text: "Ship?", from: "reviewer"),
-            try entry("b", kind: "answer", text: "Yes", from: "reviewer"),
-            try entry("c", kind: "signal", text: "review_requested", from: "coder")
+            try entry("a", kind: "ask", text: "Ship?", from: "reviewer", question: "done"),
+            try entry("b", kind: "answer", text: "Yes", from: "reviewer", question: "done"),
+            try entry("c", kind: "answer", text: "Yes", from: "human", question: "partial-q"),
+            try entry("d", kind: "signal", text: "review_requested", from: "coder")
         ])))
         let feed = try #require(hosts.feeds[id])
-        #expect(feed.map(\.text) == ["Ship?", "Yes", "review_requested"])
-        #expect(feed[0].sender == "reviewer" && feed[1].sender == "you" && feed[1].recipient?.local == "562-reviewer")
-        #expect(feed[2].kind == "SIGNAL")
+        #expect(feed.map(\.kind) == ["ASK", "SIGNAL", "ANSWER", "SIGNAL"])
+        #expect(feed[0].sender == "reviewer" && feed[0].ask?.open == true && feed[0].ask?.answer == nil)
+        #expect(feed[1].sender == "reviewer" && feed[1].text == "respond: Yes" && feed[1].ask == nil)
+        #expect(feed[2].sender == "you" && feed[2].recipient?.local == "562-reviewer" && feed[2].text == "Yes")
+        #expect(feed[3].kind == "SIGNAL")
     }
     @Test func markdownQuestionsKeepChoicesAndBothAnswerPathsLiteral() async throws {
         let choice = "**Enable** `default`"
@@ -533,9 +572,9 @@ import UIKit
             try entry("3", kind: "message", text: choice, from: "human")
         ])))
         let feed = hosts.feed(for: id)
-        #expect(feed.first?.ask?.answer == choice)
-        #expect(feed.map(\.kind) == ["ASK", "ANSWER", nil])
-        #expect(feed.map(\.text) == [prompt, choice, choice])
+        #expect(feed.first?.ask?.answer == choice && feed.first?.ask?.answerChoice == choice)
+        #expect(feed.map(\.kind) == ["ASK", nil])
+        #expect(feed.map(\.text) == [prompt, choice])
         let composer = MissionComposer()
         let draft = "  # keep this\n\t*exactly*  "
         composer.answer = draft
@@ -560,26 +599,32 @@ import UIKit
     }
     @Test func observedAskersSurviveClosureAndDisappearWhenTheMissionDoes() async throws {
         let ask = Companion.Ask(question: "seen", from: "coder", prompt: "Ship?", choices: ["Yes"])
-        let account = try await started(asks: [ask]), hosts = account.hosts, connection = account.connection(mac)
+        let partialAsk = Companion.Ask(question: "seen-offpage", from: "reviewer", prompt: "Merge?", choices: ["Yes"])
+        let account = try await started(asks: [ask, partialAsk]), hosts = account.hosts, connection = account.connection(mac)
         let host = try #require(hosts.computer(mac))
         defer { account.finish() }
         await connection.push(.feedAppended(.init(mission: "562", entries: [try entry("a", kind: "ask", text: "Ship?", from: "router", question: "seen")])))
         #expect(hosts.feeds[id]?.map(\.ask?.open) == [true])
         await connection.update { $0.missions[0].asks = [] }
-        await connection.push(.feedAppended(.init(mission: "562", entries: [try entry("b", kind: "answer", text: "Yes", from: "human", question: "seen")])))
+        await connection.push(.feedAppended(.init(mission: "562", entries: [
+            try entry("b", kind: "answer", text: "Yes", from: "human", question: "seen"),
+            try entry("c", kind: "answer", text: "Yes", from: "human", question: "seen-offpage")
+        ])))
         let feed = try #require(hosts.feeds[id])
-        #expect(feed[0].sender == "coder" && feed[1].sender == "you" && feed[1].recipient?.local == "562-coder")
+        #expect(feed.count == 2)
+        #expect(feed[0].sender == "coder" && feed[0].ask?.answer == "Yes")
+        #expect(feed[1].sender == "you" && feed[1].recipient?.local == "562-reviewer")
         await connection.state(.reconnecting)
         #expect(host.questionAsker(mission: "562", question: "seen") == "coder")
         await connection.update { $0.missions.removeAll { $0.id == "562" } }
         #expect(host.questionAsker(mission: "562", question: "seen") == nil)
     }
-    @Test func unseenHistoricalAsksUseANeutralIdentityAndAnswersStayUntargeted() async throws {
+    @Test func unseenHistoricalAsksUseANeutralIdentityAndPartialAnswersStayUntargeted() async throws {
         let account = try await started(asks: []), hosts = account.hosts
         defer { account.finish() }
         await account.connection(mac).push(.feedAppended(.init(mission: "562", entries: [
-            try entry("a", kind: "ask", text: "Old ask", from: "router"),
-            try entry("b", kind: "answer", text: "Old answer", from: "human"),
+            try entry("a", kind: "ask", text: "Old ask", from: "router", question: "old-a"),
+            try entry("b", kind: "answer", text: "Old answer", from: "human", question: "missing-q"),
             try entry("c", kind: "signal", text: "mission_idle", from: "router")
         ])))
         let feed = try #require(hosts.feeds[id])
@@ -600,24 +645,21 @@ import UIKit
         #expect(host.questionAsker(mission: "701", question: "same") == nil)
     }
 
-    @Test func missionGoalAndHumanSaidRenderAsFeedMessages() async throws {
+    @Test func legacyMissionGoalRemainsWhenFeedGoalAbsentAndRetiredSignalsFallBackToSignals() async throws {
         let account = try await started(asks: []), hosts = account.hosts
         defer { account.finish() }
         await account.connection(mac).push(.feedAppended(.init(mission: "562", entries: [
-            try signalEntry("e1", signal: "mission_goal", payload: .object(["text": .string("Ship #51–#53 cleanly")])),
+            try signalEntry("e1", signal: "mission_goal", payload: .object(["text": .string("Ship legacy cleanly")])),
             try signalEntry("e2", signal: "human_said", payload: .object(["text": .string("Look at Hosts.swift"), "target": .string("coder")])),
-            try signalEntry("e3", signal: "human_said", payload: .object(["text": .string("Check reviewer"), "target": .array([.string("reviewer")])])),
-            try signalEntry("e4", signal: "human_said", payload: .object(["text": .string("Note to self"), "target": .string("human")])),
-            try signalEntry("e5", signal: "mission_goal", payload: .object(["text": .string("   ")]))
+            try signalEntry("e3", signal: "ask_lead", payload: .object(["question": .string("Need API key"), "context": .string("CI failed")]), from: "coder"),
+            try signalEntry("e4", signal: "mission_goal", payload: .object(["text": .string("   ")]))
         ])))
         let feed = try #require(hosts.feeds[id])
-        #expect(feed.map(\.kind) == [nil, nil, nil, nil, "SIGNAL"])
-        #expect(feed.map(\.sender) == ["you", "you", "you", "you", nil])
-        #expect(feed[0].text == "Ship #51–#53 cleanly" && feed[0].recipient == nil)
-        #expect(feed[1].text == "Look at Hosts.swift" && feed[1].recipient?.local == "562-coder")
-        #expect(feed[2].text == "Check reviewer" && feed[2].recipient?.local == "562-reviewer")
-        #expect(feed[3].text == "Note to self" && feed[3].recipient == nil)
-        #expect(feed[4].text == "mission_goal")
+        #expect(feed.map(\.kind) == [nil, "SIGNAL", "SIGNAL", "SIGNAL"])
+        #expect(feed[0].sender == "you" && feed[0].text == "Ship legacy cleanly" && feed[0].recipient == nil)
+        #expect(feed[1].text == "human_said: Look at Hosts.swift")
+        #expect(feed[2].sender == "coder" && feed[2].text == "ask_lead: context: CI failed, question: Need API key")
+        #expect(feed[3].text == "mission_goal")
     }
 
     @Test func missionSignalsRenderReadablePayloadsAndKeepNullCompatibility() async throws {
@@ -649,7 +691,7 @@ import UIKit
         #expect(feed.map(\.text) == [
             "This feed entry is too large to send. View it on the host.",
             "Warning: Rate limit near",
-            "ask_lead: Need API key — CI failed",
+            "ask_lead: context: CI failed, question: Need API key",
             "Mission started: agy trio",
             "Mission stopped (reason: All done)",
             "Mission reopened (status: running)",
@@ -995,8 +1037,8 @@ import UIKit
     @Test func feedProjectionCachesPerMissionAndIgnoresUnrelatedTicks() async throws {
         let mini = MockData.mini
         let account = try await MockAccount([
-            .init(id: mac, name: "Mac", overview: MockData.overview(for: mac), feeds: [:], features: MockConnection.features),
-            .init(id: mini, name: "Mini", overview: MockData.overview(for: mini), feeds: [:], features: MockConnection.features)
+            .init(id: mac, name: "Mac", overview: MockData.overview(for: mac), feeds: [:], features: legacyFeatures()),
+            .init(id: mini, name: "Mini", overview: MockData.overview(for: mini), feeds: [:], features: legacyFeatures())
         ]) {
             MockConnection(overview: $0.overview, feeds: $0.feeds, features: $0.features)
         }.start()
@@ -1087,7 +1129,7 @@ import UIKit
             .init(question: "q-open-2", from: "coder", prompt: "Open free?", choices: nil),
             .init(question: "q-answered-via-router", from: "reviewer", prompt: "Router ask?", choices: ["Yes", "No"])
         ]
-        let account = try await started(asks: openAsks)
+        let account = try await started(asks: openAsks, features: legacyFeatures())
         defer { account.finish() }
         let hosts = account.hosts
         let host = try #require(hosts.computer(mac))
@@ -1122,15 +1164,21 @@ import UIKit
         await connection.push(.feedAppended(.init(mission: "562", entries: entries)))
         let projection = host.feedProjection(for: "562")
         let feed = hosts.feed(for: id)
-        #expect(feed.count == 260)
+        // Two human answers (e025, e075) fold into their loaded asks (e010, e060), yielding 258 projected rows.
+        #expect(feed.count == 258)
 
-        #expect(feed[10].sender == "coder" && feed[10].ask?.open == false && feed[10].ask?.answer == "Two")
-        #expect(feed[25].sender == "you" && feed[25].recipient?.local == "562-coder")
-        #expect(feed[60].sender == "reviewer" && feed[60].ask?.open == false && feed[60].ask?.answer == "Yes")
-        #expect(feed[75].sender == "you" && feed[75].recipient?.local == "562-reviewer")
-        #expect(feed[110].sender == "reviewer" && feed[110].ask?.open == false && feed[110].ask?.answer == nil)
-        #expect(feed[150].sender == "lead" && feed[150].ask?.open == true && feed[150].ask?.answer == nil)
-        #expect(feed[210].sender == "coder" && feed[210].ask?.open == true && feed[210].ask?.choices == [])
+        let hist1 = try #require(feed.first { $0.id.local == "e010" })
+        let routerAsk = try #require(feed.first { $0.id.local == "e060" })
+        let silentAsk = try #require(feed.first { $0.id.local == "e110" })
+        let open1 = try #require(feed.first { $0.id.local == "e150" })
+        let open2 = try #require(feed.first { $0.id.local == "e210" })
+        #expect(hist1.sender == "coder" && hist1.ask?.open == false && hist1.ask?.answer == "Two")
+        #expect(feed.first { $0.id.local == "e025" } == nil)
+        #expect(routerAsk.sender == "reviewer" && routerAsk.ask?.open == false && routerAsk.ask?.answer == "Yes")
+        #expect(feed.first { $0.id.local == "e075" } == nil)
+        #expect(silentAsk.sender == "reviewer" && silentAsk.ask?.open == false && silentAsk.ask?.answer == nil)
+        #expect(open1.sender == "lead" && open1.ask?.open == true && open1.ask?.answer == nil)
+        #expect(open2.sender == "coder" && open2.ask?.open == true && open2.ask?.choices == [])
 
         #expect(host.questionAsker(mission: "562", question: "q-hist-1") == "coder")
         #expect(host.questionAsker(mission: "562", question: "q-answered-via-router") == "reviewer")
@@ -1139,7 +1187,7 @@ import UIKit
 
         let rebuilds = projection.rebuildCount
         for _ in 0..<50 {
-            #expect(hosts.feed(for: id).count == 260)
+            #expect(hosts.feed(for: id).count == 258)
         }
         #expect(projection.rebuildCount == rebuilds)
     }
@@ -1382,12 +1430,19 @@ import UIKit
             if let nav = SwipeBackDelegate.shared.navigation,
                nav.viewControllers.count == 2,
                nav.transitionCoordinator == nil,
-               host.feeds["562"]?.count == 200 {
+               host.feeds["562"]?.count == 100 {
                 break
             }
             try await Task.sleep(for: .milliseconds(50))
         }
         try await Task.sleep(for: .milliseconds(250))
+        window.layoutIfNeeded()
+
+        // Initial load fetches only page 1 (no unbounded auto-paging); explicit olderFeed brings the buried ask on-page.
+        #expect(host.feeds["562"]?.count == 100)
+        #expect(host.feedBefore["562"] == "e220")
+        await host.olderFeed("562")
+        try await Task.sleep(for: .milliseconds(300))
         window.layoutIfNeeded()
 
         #expect(host.feeds["562"]?.count == 200)
@@ -1443,7 +1498,7 @@ import UIKit
         #expect(realizedInOffscreenMiddle < 60, "Expected off-screen middle rows of 200-entry feed to stay unrealized, found \(realizedInOffscreenMiddle) layers")
         #expect(realizedContentLayers < 160, "Expected lazy realization far below 200 eager rows, found \(realizedContentLayers) content layers")
 
-        // Jump pill is present in the bottom chrome outside the scroll view for the virtualized off-screen open ask.
+        // Sticky pending bar is present in the top chrome outside the scroll view for the virtualized off-screen open ask.
         var chromeLabels: [String] = []
         var chromeVisited: Set<ObjectIdentifier> = []
         func collectChromeLabels(from root: Any) {
@@ -1463,7 +1518,7 @@ import UIKit
             }
         }
         collectChromeLabels(from: window)
-        #expect(chromeLabels.contains { $0.contains("is asking you") }, "Jump pill should appear for virtualized off-screen open ask; labels=\(chromeLabels)")
+        #expect(chromeLabels.contains("Jump to question"), "Sticky bar Jump action should appear for virtualized off-screen open ask; labels=\(chromeLabels)")
 
         // Swipe-back remains active on the virtualized feed: #46 edge pop plus scoped app-owned edge-back gesture,
         // while leaving UIKit's interactiveContentPopGestureRecognizer untouched.
@@ -1551,7 +1606,7 @@ import UIKit
             }
         }
 
-        let account = try await started(asks: [], feeds: ["562": .init(entries: allEntries, before: nil)])
+        let account = try await started(asks: [], features: legacyFeatures(), feeds: ["562": .init(entries: allEntries, before: nil)])
         let store = account.hosts
         let host = try #require(store.computer(mac))
         let connection = account.connection(mac)
@@ -1690,7 +1745,7 @@ import UIKit
             let ts = String(format: "2026-11-11T07:%02d:00Z", i)
             entries.append(try entry(String(format: "e%03d", i), kind: "message", text: "History \(i)\nSecond line of message \(i)", from: "coder", ts: ts))
         }
-        let account = try await started(asks: [], feeds: ["562": .init(entries: entries, before: nil)])
+        let account = try await started(asks: [], features: legacyFeatures(), feeds: ["562": .init(entries: entries, before: nil)])
         let store = account.hosts
         let host = try #require(store.computer(mac))
         let connection = account.connection(mac)
@@ -1730,24 +1785,25 @@ import UIKit
         let feedScroll = try #require(foundScroll)
 
         func hasJumpPill() -> Bool {
-            var labels: [String] = []
             var visited: Set<ObjectIdentifier> = []
-            func walk(_ root: Any) {
-                if let view = root as? UIView, view === feedScroll { return }
+            func walk(_ root: Any) -> Bool {
+                if let view = root as? UIView, view === feedScroll { return false }
                 let obj = root as AnyObject
-                guard visited.insert(ObjectIdentifier(obj)).inserted else { return }
+                guard visited.insert(ObjectIdentifier(obj)).inserted else { return false }
                 if let element = root as? NSObject {
-                    if let label = element.accessibilityLabel, !label.isEmpty { labels.append(label) }
+                    if let id = element.value(forKey: "accessibilityIdentifier") as? String, id == "mission.askJump" {
+                        return true
+                    }
                     if let children = element.accessibilityElements {
-                        for child in children { walk(child) }
+                        for child in children where walk(child) { return true }
                     }
                 }
                 if let view = root as? UIView {
-                    for sub in view.subviews { walk(sub) }
+                    for sub in view.subviews where walk(sub) { return true }
                 }
+                return false
             }
-            walk(window)
-            return labels.contains { $0.contains("is asking you") }
+            return walk(window)
         }
 
         // 1. Feed entry arrives BEFORE overview opens it, so it initially renders closed while visible at bottom.
@@ -1887,7 +1943,7 @@ import UIKit
             }
         }
 
-        let account = try await started(asks: [], feeds: ["562": .init(entries: allEntries, before: nil)])
+        let account = try await started(asks: [], features: legacyFeatures(), feeds: ["562": .init(entries: allEntries, before: nil)])
         let store = account.hosts
         let host = try #require(store.computer(mac))
         defer { account.finish() }
@@ -2545,19 +2601,24 @@ import UIKit
             return walk(root)
         }
 
-        // 1. Initial load + automatic missing-open-ask prepend while near bottom lands with e154 drawn at bottom.
+        // 1. Initial load fetches page 1 (100 entries); explicit olderFeed while near bottom prepends page 0 and keeps e154 drawn at bottom.
         store.path.append(.mission(mid))
         for _ in 0..<80 {
             if let nav = SwipeBackDelegate.shared.navigation,
                nav.viewControllers.count == 2,
                nav.transitionCoordinator == nil,
-               host.feeds["562"]?.count == 155 {
+               host.feeds["562"]?.count == 100 {
                 break
             }
             try await Task.sleep(for: .milliseconds(50))
         }
+        try await Task.sleep(for: .milliseconds(250))
+        window.layoutIfNeeded()
+        #expect(host.feeds["562"]?.count == 100)
+        await host.olderFeed("562")
         try await Task.sleep(for: .milliseconds(650))
         window.layoutIfNeeded()
+        #expect(host.feeds["562"]?.count == 155)
         assertFeedRenderedAtBottom(try #require(findFeedScroll()), in: window, expectedLastText: "of entry 154 wrapping", context: "prependNearBottom")
 
         // 2. Switch Feed -> @coder agent view -> back to Feed: cached feed opens with e154 drawn at the bottom.
@@ -3120,8 +3181,14 @@ import UIKit
         #expect(vpAfterNearbyJump.intersects(nearbyAskFrame), "Nearby ask frame \(nearbyAskFrame) did not intersect viewport \(vpAfterNearbyJump)")
         #expect(findA11y(identifier: "mission.askJump") == nil, "Jump pill stayed visible after nearby ask jump")
 
-        // Overview-only ask close leaves (firstID, lastID, count) unchanged and still updates projection.openAskIDs.
+        // Dismissing the ask closes it in place and clears projection.openAskIDs.
         #expect(host.feedProjection(for: "562").openAskIDs.count == 1)
+        await connection.push(.feedAppended(.init(mission: "562", entries: [
+            try JSONValue.object([
+                "id": .string("e083-dismiss"), "ts": .string("2026-10-25T08:00:50Z"), "from": .string("human"), "to": .array([]),
+                "kind": .string("questionUpdate"), "question": .string("q-nearby"), "status": .string("dismissed")
+            ]).decode(Companion.FeedEntry.self)
+        ])))
         await connection.update { $0.missions[0].asks = [] }
         try await Task.sleep(for: .milliseconds(150))
         window.layoutIfNeeded()
@@ -3315,6 +3382,7 @@ import UIKit
 
         let account = try await started(
             asks: [.init(question: "q-edge", from: "lead", prompt: "Edge boundary ask?", choices: ["Approve", "Reject"])],
+            features: legacyFeatures(),
             feeds: ["562": .init(entries: entries, before: nil)]
         )
         let store = account.hosts
@@ -3431,45 +3499,748 @@ import UIKit
         try await Task.sleep(for: .milliseconds(150))
         #expect(findA11y(identifier: "mission.askJump") == nil, "Jump pill must hide once actual ask card intersects top viewport edge")
 
-        // 2b. Bottom viewport edge: only 5pt of top clear padding intersects viewport -> card is offscreen -> pill SHOWN.
+        // 2b. Bottom viewport edge: only 5pt of top clear padding intersects viewport -> card is offscreen -> sticky bar SHOWN.
         let bottomPadOnlyOffset = askRect.minY + 5 - visibleHeight - topInset
         tableView.setContentOffset(CGPoint(x: 0, y: bottomPadOnlyOffset), animated: false)
         tableView.delegate?.scrollViewDidScroll?(tableView)
         window.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(150))
-        #expect(findA11y(identifier: "mission.askJump") != nil, "Jump pill must appear when only top padding of ask cell intersects bottom viewport edge")
+        window.layoutIfNeeded()
+        #expect(findA11y(identifier: "mission.askJump") != nil, "Sticky jump bar must appear when only top padding of ask cell intersects bottom viewport edge")
 
-        // Shift 12pt newer so 7pt of the actual ask card enters the bottom edge -> pill HIDDEN.
-        tableView.setContentOffset(CGPoint(x: 0, y: bottomPadOnlyOffset + 12), animated: false)
+        // Shift into the live viewport height (which accounts for the sticky bar mounted above the table) so 7pt of the ask card enters the bottom edge -> sticky bar HIDDEN.
+        let visibleHeightWithBar = tableView.bounds.height - tableView.adjustedContentInset.top - tableView.adjustedContentInset.bottom
+        let cardVisibleBottomOffset = askRect.minY + 18 - visibleHeightWithBar - tableView.adjustedContentInset.top
+        tableView.setContentOffset(CGPoint(x: 0, y: cardVisibleBottomOffset), animated: false)
         tableView.delegate?.scrollViewDidScroll?(tableView)
         window.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(150))
-        #expect(findA11y(identifier: "mission.askJump") == nil, "Jump pill must hide once actual ask card intersects bottom viewport edge")
+        #expect(findA11y(identifier: "mission.askJump") == nil, "Sticky jump bar must hide once actual ask card intersects bottom viewport edge")
 
-        // 3. Overview-only ask closure while the ask is just off-screen (in UIKit's prepared/prefetched range):
-        // returning to the ask card must show the closed state, not stale "Needs your input" or open ask ID.
+        // 3. Prepared/prefetched off-screen ask closure while just outside visible rows:
+        // folding a human answer transitions the ask to a compact Answered row without stale open state.
         let justOffscreenOffset = askRect.maxY + 24 - topInset
         tableView.setContentOffset(CGPoint(x: 0, y: justOffscreenOffset), animated: false)
         tableView.delegate?.scrollViewDidScroll?(tableView)
         window.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(150))
-        #expect(tableView.indexPathsForVisibleRows?.contains(askPath) != true, "Expected ask row just outside visible rows before overview-only close")
+        #expect(tableView.indexPathsForVisibleRows?.contains(askPath) != true, "Expected ask row just outside visible rows before closure")
 
+        await connection.push(.feedAppended(.init(mission: "562", entries: [
+            try entry("e-ans-edge", kind: "answer", text: "Yes", from: "human", question: "q-edge", ts: "2026-10-25T07:50:00Z")
+        ])))
         await connection.update { $0.missions[0].asks = [] }
         try await Task.sleep(for: .milliseconds(250))
         window.layoutIfNeeded()
         #expect(host.feedProjection(for: "562").openAskIDs.isEmpty)
 
-        // Scroll right back onto the ask card and confirm the closed UI is displayed.
+        // Scroll right back onto the ask row and confirm the compact Answered UI is displayed.
         tableView.scrollToRow(at: askPath, at: .middle, animated: false)
         tableView.delegate?.scrollViewDidScroll?(tableView)
         window.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(200))
         window.layoutIfNeeded()
-        #expect(findA11y(identifier: "mission.askAnswered") != nil, "Expected closed ask card identifier after overview-only close while off-screen")
+        #expect(findA11y(identifier: "mission.askAnswered") != nil, "Expected compact Answered ask row after closure while off-screen")
         #expect(findA11y(identifier: "mission.ask") == nil, "Prepared off-screen ask cell retained stale open identifier")
         #expect(findA11y(labelContains: "Needs your input") == nil, "Prepared off-screen ask cell retained stale 'Needs your input' badge")
-        let firstChoice = try #require(findA11y(identifier: "mission.choice.0"))
-        #expect(firstChoice.accessibilityTraits.contains(.notEnabled), "Closed ask choice button must be disabled after off-screen overview closure")
+        #expect(findA11y(identifier: "mission.choice.0") == nil, "Compact Answered ask row must collapse open choice buttons")
+    }
+
+    @Test func feedPageGoalRendersAfterMissionStartPreservesAcrossOlderFeedAndIgnoresBlankGoal() async throws {
+        var entries: [Companion.FeedEntry] = [
+            try signalEntry("e000", signal: "mission_start", payload: .object(["title": .string("Ship #10")]), from: "system", ts: "2026-12-23T01:00:00Z")
+        ]
+        for i in 1...110 {
+            let ts = String(format: "2026-12-23T01:%02d:%02dZ", i / 60, i % 60)
+            entries.append(try entry(String(format: "e%03d", i), kind: "message", text: "Message \(i)", from: "coder", ts: ts))
+        }
+        // Page 1 has entries e011..e110 (no mission_start yet) and carries FeedPage.goal; olderFeed has mission_start with goal == nil.
+        let account = try await started(
+            asks: [],
+            feeds: ["562": .init(goal: "  Verify mission feed goal and lifecycle.  ", entries: entries, before: nil)]
+        )
+        let host = try #require(account.hosts.computer(mac))
+        let hosts = account.hosts
+        defer { account.finish() }
+
+        await host.loadFeed("562")
+        #expect(host.feedGoals["562"] == "Verify mission feed goal and lifecycle.")
+        #expect(hosts.feed(for: id).contains { $0.kind == "GOAL" } == false)
+
+        // Loading older page must preserve FeedPage.goal and insert the GOAL row right after mission_start with its timestamp.
+        await host.olderFeed("562")
+        #expect(host.feedGoals["562"] == "Verify mission feed goal and lifecycle.")
+        let feed = hosts.feed(for: id)
+        #expect(feed.count == 112)
+        #expect(feed[0].kind == "SIGNAL" && feed[0].text == "Mission started: Ship #10")
+        #expect(feed[1].kind == "GOAL" && feed[1].id.local == "e000:goal" && feed[1].text == "Verify mission feed goal and lifecycle." && feed[1].time == "01:00")
+
+        // When FeedPage.goal is present, a legacy mission_goal signal does not duplicate as a message row.
+        await account.connection(mac).push(.feedAppended(.init(mission: "562", entries: [
+            try signalEntry("e200", signal: "mission_goal", payload: .object(["text": .string("Duplicate legacy goal")]), ts: "2026-12-23T02:00:00Z")
+        ])))
+        #expect(hosts.feed(for: id).last?.kind == "SIGNAL")
+
+        // Blank FeedPage.goal never emits an empty goal row.
+        let blankAccount = try await started(
+            asks: [],
+            feeds: ["562": .init(goal: "   \n\t ", entries: [
+                try signalEntry("s0", signal: "mission_start", payload: .object(["title": .string("No goal")]), from: "system", ts: "2026-12-23T01:00:00Z")
+            ], before: nil)]
+        )
+        defer { blankAccount.finish() }
+        let blankHost = try #require(blankAccount.hosts.computer(mac))
+        await blankHost.loadFeed("562")
+        #expect(blankHost.feedGoals["562"] == nil)
+        #expect(blankAccount.hosts.feed(for: id).map(\.kind) == ["SIGNAL"])
+    }
+
+    @Test func chronologicalQuestionLifecycleFoldingHandlesNotesPartialPagesReopenWithdrawReplaceAndUnknownStatus() async throws {
+        let account = try await started(asks: [])
+        let hosts = account.hosts
+        let host = try #require(hosts.computer(mac))
+        let connection = account.connection(mac)
+        defer { account.finish() }
+
+        func rawEntry(_ fields: [String: JSONValue]) throws -> Companion.FeedEntry {
+            try JSONValue.object(fields).decode(Companion.FeedEntry.self)
+        }
+
+        // 1. Answer note formatting vs raw choice matching + rejected signals stay non-actionable SIGNAL rows.
+        await connection.push(.feedAppended(.init(mission: "562", entries: [
+            try rawEntry([
+                "id": .string("e01"), "ts": .string("2026-12-23T01:00:00Z"), "from": .string("qa"), "to": .array([]),
+                "kind": .string("ask"), "question": .string("q-note"), "prompt": .string("Install emulator?"),
+                "choices": .array([.string("Authorize"), .string("Skip")])
+            ]),
+            try rawEntry([
+                "id": .string("e02"), "ts": .string("2026-12-23T01:01:00Z"), "from": .string("human"), "to": .array([]),
+                "kind": .string("answer"), "question": .string("q-note"), "text": .string("Authorize"), "note": .string("  Only on Friday  ")
+            ]),
+            try signalEntry("e03", signal: "ask", payload: .object(["prompt": .string("Rejected ask")]), from: "coder", ts: "2026-12-23T01:02:00Z"),
+            try signalEntry("e04", signal: "respond", payload: .object(["choice": .string("Rejected respond")]), from: "coder", ts: "2026-12-23T01:02:01Z"),
+            try signalEntry("e05", signal: "dismiss_question", payload: .object(["question_id": .string("q-note")]), from: "coder", ts: "2026-12-23T01:02:02Z"),
+            try signalEntry("e06", signal: "reopen_question", payload: .object(["question_id": .string("q-note")]), from: "coder", ts: "2026-12-23T01:02:03Z"),
+            try signalEntry("e07", signal: "withdraw_question", payload: .object(["question_id": .string("q-note")]), from: "coder", ts: "2026-12-23T01:02:04Z")
+        ])))
+        var feed = hosts.feed(for: id)
+        #expect(feed.count == 6)
+        #expect(feed[0].ask?.open == false)
+        #expect(feed[0].ask?.outcome == .answered(choice: "Authorize", note: "Only on Friday"))
+        #expect(feed[0].ask?.answer == "Authorize — Only on Friday")
+        #expect(feed[0].ask?.answerChoice == "Authorize")
+        #expect(feed.dropFirst().allSatisfy { $0.kind == "SIGNAL" && $0.ask == nil })
+
+        // 2. Dismiss -> Reopen -> Unknown status (no-op) -> Withdraw -> Replaced chain.
+        await connection.push(.feedAppended(.init(mission: "562", entries: [
+            try rawEntry([
+                "id": .string("e10"), "ts": .string("2026-12-23T01:10:00Z"), "from": .string("qa"), "to": .array([]),
+                "kind": .string("ask"), "question": .string("q-life"), "prompt": .string("Window access?"),
+                "choices": .array([.string("Grant"), .string("Block")])
+            ]),
+            try rawEntry([
+                "id": .string("e11"), "ts": .string("2026-12-23T01:11:00Z"), "from": .string("human"), "to": .array([]),
+                "kind": .string("questionUpdate"), "question": .string("q-life"), "status": .string("dismissed"),
+                "asker": .string("qa"), "prompt": .string("Window access?")
+            ])
+        ])))
+        let afterDismiss = try #require(hosts.feed(for: id).first { $0.id.local == "e10" })
+        #expect(afterDismiss.ask?.open == false && afterDismiss.ask?.outcome == .dismissed)
+        #expect(hosts.pendingQuestions(for: id).isEmpty)
+
+        // Unknown future QuestionUpdateStatus is a strict no-op: does not mutate outcome, emit a row, or seed feedAskSenders.
+        let countBeforeUnknown = hosts.feed(for: id).count
+        await connection.push(.feedAppended(.init(mission: "562", entries: [
+            try rawEntry([
+                "id": .string("e12"), "ts": .string("2026-12-23T01:12:00Z"), "from": .string("human"), "to": .array([]),
+                "kind": .string("questionUpdate"), "question": .string("q-life"), "status": .string("futureSnooze"),
+                "asker": .string("spoofed")
+            ]),
+            try rawEntry([
+                "id": .string("e12b"), "ts": .string("2026-12-23T01:12:10Z"), "from": .string("human"), "to": .array([]),
+                "kind": .string("questionUpdate"), "question": .string("q-future-only"), "status": .string("futureSnooze"),
+                "asker": .string("spoofed"), "prompt": .string("Future prompt")
+            ]),
+            try rawEntry([
+                "id": .string("e12c"), "ts": .string("2026-12-23T01:12:20Z"), "from": .string("human"), "to": .array([.string("reviewer")]),
+                "kind": .string("answer"), "question": .string("q-future-only"), "text": .string("Ack")
+            ])
+        ])))
+        #expect(hosts.feed(for: id).count == countBeforeUnknown + 1)
+        #expect(hosts.feed(for: id).first { $0.id.local == "e10" }?.ask?.outcome == .dismissed)
+        #expect(host.questionAsker(mission: "562", question: "q-future-only") == nil)
+        let standaloneAfterUnknown = try #require(hosts.feed(for: id).first { $0.id.local == "e12c" })
+        #expect(standaloneAfterUnknown.kind == "ANSWER" && standaloneAfterUnknown.recipient?.local == "562-reviewer")
+
+        // Reopen restores the original Ask card in place to pending, folding silently.
+        await connection.push(.feedAppended(.init(mission: "562", entries: [
+            try rawEntry([
+                "id": .string("e13"), "ts": .string("2026-12-23T01:13:00Z"), "from": .string("human"), "to": .array([]),
+                "kind": .string("questionUpdate"), "question": .string("q-life"), "status": .string("reopened")
+            ])
+        ])))
+        let afterReopen = try #require(hosts.feed(for: id).first { $0.id.local == "e10" })
+        #expect(afterReopen.ask?.open == true && afterReopen.ask?.outcome == nil)
+        #expect(hosts.pendingQuestions(for: id).map(\.id.local) == ["q-life"])
+
+        // Replacing Ask collapses q-life into .replaced and exposes replacement jump target even after replacement resolves.
+        await connection.push(.feedAppended(.init(mission: "562", entries: [
+            try rawEntry([
+                "id": .string("e14"), "ts": .string("2026-12-23T01:14:00Z"), "from": .string("qa"), "to": .array([]),
+                "kind": .string("ask"), "question": .string("q-life-v2"), "prompt": .string("Narrowed question?"),
+                "choices": .array([.string("Yes")]), "replaces": .string("q-life"), "reason": .string("Narrowed scope")
+            ])
+        ])))
+        let replacedRow = try #require(hosts.feed(for: id).first { $0.id.local == "e10" })
+        #expect(replacedRow.ask?.open == false && replacedRow.ask?.outcome == .replaced(replacement: "q-life-v2", reason: "Narrowed scope"))
+        let projection = host.feedProjection(for: "562")
+        #expect(projection.eventID(forQuestion: "q-life-v2")?.local == "e14")
+
+        // Resolving the replacement via withdrawn keeps projection.eventID(forQuestion:) intact for View new question.
+        await connection.push(.feedAppended(.init(mission: "562", entries: [
+            try rawEntry([
+                "id": .string("e15"), "ts": .string("2026-12-23T01:15:00Z"), "from": .string("qa"), "to": .array([]),
+                "kind": .string("questionUpdate"), "question": .string("q-life-v2"), "status": .string("withdrawn"),
+                "reason": .string("No longer needed")
+            ])
+        ])))
+        let withdrawnRow = try #require(hosts.feed(for: id).first { $0.id.local == "e14" })
+        #expect(withdrawnRow.ask?.open == false && withdrawnRow.ask?.outcome == .withdrawn(reason: "No longer needed"))
+        #expect(projection.eventID(forQuestion: "q-life-v2")?.local == "e14")
+
+        // 3. Partial-page QuestionUpdate (dismissed / withdrawn) and partial Answer render cleanly before Ask loads,
+        // fold without duplication once older page loads Ask, and reopened removes stale partial dismissed rows.
+        await connection.push(.feedAppended(.init(mission: "562", entries: [
+            try rawEntry([
+                "id": .string("e20"), "ts": .string("2026-12-23T01:20:00Z"), "from": .string("human"), "to": .array([]),
+                "kind": .string("questionUpdate"), "question": .string("q-partial-dismiss"), "status": .string("dismissed"),
+                "asker": .string("reviewer"), "prompt": .string("Old dismissed prompt?")
+            ]),
+            try rawEntry([
+                "id": .string("e21"), "ts": .string("2026-12-23T01:21:00Z"), "from": .string("qa"), "to": .array([]),
+                "kind": .string("questionUpdate"), "question": .string("q-partial-withdraw"), "status": .string("withdrawn"),
+                "reason": .string("Cached"), "asker": .string("qa"), "prompt": .string("Old withdrawn prompt?")
+            ]),
+            try rawEntry([
+                "id": .string("e22"), "ts": .string("2026-12-23T01:22:00Z"), "from": .string("human"), "to": .array([]),
+                "kind": .string("answer"), "question": .string("q-partial-ans"), "text": .string("Ship"), "note": .string("Now")
+            ])
+        ])))
+        feed = hosts.feed(for: id)
+        let partialDismiss = try #require(feed.first { $0.id.local == "e20" })
+        let partialWithdraw = try #require(feed.first { $0.id.local == "e21" })
+        let partialAns = try #require(feed.first { $0.id.local == "e22" })
+        #expect(partialDismiss.sender == "reviewer" && partialDismiss.text == "Old dismissed prompt?" && partialDismiss.ask?.outcome == .dismissed && partialDismiss.ask?.isPartial == true)
+        #expect(partialWithdraw.sender == "qa" && partialWithdraw.text == "Old withdrawn prompt?" && partialWithdraw.ask?.outcome == .withdrawn(reason: "Cached") && partialWithdraw.ask?.isPartial == true)
+        #expect(partialAns.kind == "ANSWER" && partialAns.sender == "you" && partialAns.text == "Ship — Now")
+
+        // Reopening the partial dismissed ask removes the partial row cleanly without emitting a reopened row.
+        await connection.push(.feedAppended(.init(mission: "562", entries: [
+            try rawEntry([
+                "id": .string("e23"), "ts": .string("2026-12-23T01:23:00Z"), "from": .string("human"), "to": .array([]),
+                "kind": .string("questionUpdate"), "question": .string("q-partial-dismiss"), "status": .string("reopened")
+            ])
+        ])))
+        #expect(hosts.feed(for: id).first { $0.id.local == "e20" } == nil)
+        #expect(hosts.feed(for: id).first { $0.id.local == "e23" } == nil)
+
+        // When the older page arrives with the original Ask entries, partial rows fold into the original Ask without duplicates.
+        await connection.push(.feedAppended(.init(mission: "562", entries: [
+            try rawEntry([
+                "id": .string("e00-withdraw"), "ts": .string("2026-12-23T00:50:00Z"), "from": .string("qa"), "to": .array([]),
+                "kind": .string("ask"), "question": .string("q-partial-withdraw"), "prompt": .string("Old withdrawn prompt?"),
+                "choices": .array([.string("Yes")]), "outcome": .object(["kind": .string("withdrawn"), "reason": .string("Cached")])
+            ]),
+            try rawEntry([
+                "id": .string("e00-ans"), "ts": .string("2026-12-23T00:51:00Z"), "from": .string("coder"), "to": .array([]),
+                "kind": .string("ask"), "question": .string("q-partial-ans"), "prompt": .string("Deploy now?"),
+                "choices": .array([.string("Ship")])
+            ])
+        ])))
+        feed = hosts.feed(for: id)
+        #expect(feed.filter { $0.ask?.question.local == "q-partial-withdraw" }.count == 1)
+        #expect(feed.first { $0.id.local == "e21" } == nil)
+        #expect(feed.first { $0.id.local == "e22" } == nil)
+        let foldedAns = try #require(feed.first { $0.id.local == "e00-ans" })
+        #expect(foldedAns.ask?.outcome == .answered(choice: "Ship", note: "Now"))
+    }
+
+    @Test func foldingIsAuthoritativeAcrossOverviewRacesAndOffPageAsksHaveNoFabricatedTime() async throws {
+        // Overview has an off-page ask ("q-offpage") plus a loaded ask ("q-loaded").
+        let offPage = Companion.Ask(question: "q-offpage", from: "lead", prompt: "Earlier page ask?", choices: ["A", "B"])
+        let loaded = Companion.Ask(question: "q-loaded", from: "coder", prompt: "Loaded ask?", choices: nil)
+        let account = try await started(asks: [offPage, loaded])
+        let hosts = account.hosts
+        let connection = account.connection(mac)
+        defer { account.finish() }
+
+        // Loaded feed has q-loaded plus a brand-new q-ahead that overview hasn't pushed yet.
+        await connection.push(.feedAppended(.init(mission: "562", entries: [
+            try entry("e1", kind: "ask", text: "Loaded ask?", from: "coder", question: "q-loaded", choices: nil, ts: "2026-12-23T01:00:00Z"),
+            try entry("e2", kind: "ask", text: "Ahead of overview?", from: "reviewer", question: "q-ahead", choices: ["Yes"], ts: "2026-12-23T01:05:00Z")
+        ])))
+        let pending1 = hosts.pendingQuestions(for: id)
+        #expect(pending1.map(\.id.local) == ["q-offpage", "q-loaded", "q-ahead"])
+        #expect(pending1[0].isOffPage && pending1[0].time == nil)
+        #expect(!pending1[1].isOffPage && pending1[1].time == "01:00")
+        #expect(!pending1[2].isOffPage && pending1[2].time == "01:05")
+
+        // feedAppended dismisses q-loaded BEFORE overview removes q-loaded: folding wins and overview does not re-add it.
+        await connection.push(.feedAppended(.init(mission: "562", entries: [
+            try JSONValue.object([
+                "id": .string("e3"), "ts": .string("2026-12-23T01:06:00Z"), "from": .string("human"), "to": .array([]),
+                "kind": .string("questionUpdate"), "question": .string("q-loaded"), "status": .string("dismissed")
+            ]).decode(Companion.FeedEntry.self)
+        ])))
+        #expect(hosts.pendingQuestions(for: id).map(\.id.local) == ["q-offpage", "q-ahead"])
+
+        // feedAppended replaces q-offpage BEFORE overview drops q-offpage: q-offpage is suppressed immediately.
+        await connection.push(.feedAppended(.init(mission: "562", entries: [
+            try JSONValue.object([
+                "id": .string("e4"), "ts": .string("2026-12-23T01:07:00Z"), "from": .string("lead"), "to": .array([]),
+                "kind": .string("ask"), "question": .string("q-offpage-v2"), "prompt": .string("Replacement"),
+                "choices": .array([.string("Ok")]), "replaces": .string("q-offpage"), "reason": .string("Updated")
+            ]).decode(Companion.FeedEntry.self)
+        ])))
+        #expect(hosts.pendingQuestions(for: id).map(\.id.local) == ["q-ahead", "q-offpage-v2"])
+    }
+
+    @Test func perQuestionMutationSerializationAndConflictRefreshWorkCleanly() async throws {
+        let ask = Companion.Ask(question: "q-ser", from: "lead", prompt: "Proceed?", choices: ["Yes", "No"])
+        let askEntry = try entry("e01", kind: "ask", text: "Proceed?", from: "lead", question: "q-ser", choices: ["Yes", "No"])
+        let account = try await started(asks: [ask], feeds: ["562": .init(entries: [askEntry], before: nil)])
+        let hosts = account.hosts
+        let host = try #require(hosts.computer(mac))
+        let connection = account.connection(mac)
+        defer { account.finish() }
+
+        await host.loadFeed("562")
+
+        // While dismissQuestion is in flight, concurrent answer and reopen on the same question are rejected.
+        await connection.hold("dismissQuestion")
+        let dismissTask = Task { await hosts.dismissQuestion(.init(host: mac, local: "q-ser"), in: id) }
+        for _ in 0..<200 where await connection.held == nil { await Task.yield() }
+        #expect(host.dismissing.contains("q-ser") && host.isMutatingQuestion("q-ser"))
+        #expect(!(await hosts.answer(.init(host: mac, local: "q-ser"), choice: "Yes")))
+        #expect(!(await hosts.reopenQuestion(.init(host: mac, local: "q-ser"), in: id)))
+        await connection.release()
+        #expect(await dismissTask.value)
+        #expect(!host.isMutatingQuestion("q-ser"))
+        #expect(hosts.feed(for: id).first?.ask?.outcome == .dismissed)
+
+        // Reopen succeeds and restores pending state.
+        #expect(await hosts.reopenQuestion(.init(host: mac, local: "q-ser"), in: id))
+        #expect(hosts.feed(for: id).first?.ask?.open == true)
+        #expect(hosts.pendingQuestions(for: id).map(\.id.local) == ["q-ser"])
+
+        // Simulate conflict error when answering a question dismissed on desktop behind a >100-message gap:
+        // host error persists in missionErrors[mission] while overview + feed refresh discards the stale cached prefix
+        // and clears pending IDs, header count, and composer targeting.
+        let overviewCountBefore = await connection.messages.filter { if case .overview = $0 { return true }; return false }.count
+        let feedCountBefore = await connection.messages.filter { if case .feed = $0 { return true }; return false }.count
+        let dismissedEntry = try JSONValue.object([
+            "id": .string("e02"), "ts": .string("2026-11-11T07:01:00Z"), "from": .string("human"), "to": .array([]),
+            "kind": .string("questionUpdate"), "question": .string("q-ser"), "status": .string("dismissed"),
+            "asker": .string("lead"), "prompt": .string("Proceed?")
+        ]).decode(Companion.FeedEntry.self)
+        var gapEntries: [Companion.FeedEntry] = [askEntry, dismissedEntry]
+        for i in 3...110 {
+            let ts = String(format: "2026-11-11T07:%02d:%02dZ", i / 60, i % 60)
+            gapEntries.append(try entry(String(format: "e%03d", i), kind: "message", text: "Later \(i)", from: "coder", ts: ts))
+        }
+        await connection.setFeed("562", .init(entries: gapEntries, before: nil))
+        await connection.update { $0.missions[0].asks = [] }
+        #expect(!(await hosts.answer(.init(host: mac, local: "q-ser"), choice: "Yes")))
+        #expect(host.missionErrors["562"] == "That question is no longer pending.")
+        let overviewCountAfter = await connection.messages.filter { if case .overview = $0 { return true }; return false }.count
+        let feedCountAfter = await connection.messages.filter { if case .feed = $0 { return true }; return false }.count
+        #expect(overviewCountAfter == overviewCountBefore + 1)
+        #expect(feedCountAfter == feedCountBefore + 1)
+        #expect(hosts.pendingQuestions(for: id).isEmpty)
+        #expect(host.missionHeader("562").pendingAskCount == 0)
+        #expect(MissionComposer().freeQuestion(in: hosts, mission: id) == nil)
+
+        // Stale tap on a question already resolved in the loaded feed is rejected client-side even if overview still lists it.
+        await connection.push(.feedAppended(.init(mission: "562", entries: [
+            try entry("e120", kind: "ask", text: "Stale?", from: "lead", question: "q-stale-tap", choices: ["Yes"], ts: "2026-11-11T08:00:00Z"),
+            try JSONValue.object([
+                "id": .string("e121"), "ts": .string("2026-11-11T08:01:00Z"), "from": .string("human"), "to": .array([]),
+                "kind": .string("questionUpdate"), "question": .string("q-stale-tap"), "status": .string("dismissed")
+            ]).decode(Companion.FeedEntry.self)
+        ])))
+        await connection.update {
+            $0.missions[0].asks = [.init(question: "q-stale-tap", from: "lead", prompt: "Stale?", choices: ["Yes"])]
+        }
+        let answersBeforeStaleTap = await connection.messages.filter { if case .answer = $0 { return true }; return false }.count
+        #expect(!(await hosts.answer(.init(host: mac, local: "q-stale-tap"), choice: "Yes")))
+        let answersAfterStaleTap = await connection.messages.filter { if case .answer = $0 { return true }; return false }.count
+        #expect(answersAfterStaleTap == answersBeforeStaleTap)
+    }
+
+    @Test func disconnectedGapOnReentryDiscardsStalePrefixPreservesLiveAppendsAndFoldsOnOlderPage() async throws {
+        // 1. Cached pending free-text Q -> unfollow -> dismissed on desktop + >100 messages -> re-enter with live append during fetch.
+        let askQ = Companion.Ask(question: "q-gap-dismiss", from: "lead", prompt: "Free-text before gap?", choices: nil)
+        let askEntry = try entry("e000", kind: "ask", text: "Free-text before gap?", from: "lead", question: "q-gap-dismiss", choices: nil, ts: "2026-12-23T01:00:00Z")
+        let account = try await started(asks: [askQ], feeds: ["562": .init(entries: [askEntry], before: nil)])
+        let hosts = account.hosts
+        let host = try #require(hosts.computer(mac))
+        let connection = account.connection(mac)
+        defer { account.finish() }
+
+        await host.loadFeed("562")
+        #expect(hosts.pendingQuestions(for: id).map(\.id.local) == ["q-gap-dismiss"])
+        #expect(host.missionHeader("562").pendingAskCount == 1)
+        #expect(MissionComposer().freeQuestion(in: hosts, mission: id)?.id.local == "q-gap-dismiss")
+
+        host.unfollow("562")
+        let dismissEntry = try JSONValue.object([
+            "id": .string("e001"), "ts": .string("2026-12-23T01:00:30Z"), "from": .string("human"), "to": .array([]),
+            "kind": .string("questionUpdate"), "question": .string("q-gap-dismiss"), "status": .string("dismissed"),
+            "asker": .string("lead"), "prompt": .string("Free-text before gap?")
+        ]).decode(Companion.FeedEntry.self)
+        var afterGap: [Companion.FeedEntry] = [askEntry, dismissEntry]
+        for i in 2...106 {
+            let ts = String(format: "2026-12-23T01:%02d:%02dZ", i / 60, i % 60)
+            afterGap.append(try entry(String(format: "e%03d", i), kind: "message", text: "Gap msg \(i)", from: "coder", ts: ts))
+        }
+        await connection.setFeed("562", .init(entries: afterGap, before: nil))
+        await connection.update {
+            $0.missions[0].asks = []
+            $0.sessions["562-lead"]?.status = WireValue(.working)
+            $0.sessions["562-lead"]?.reason = nil
+        }
+
+        // Hold .feed during re-entry and push a live feedAppended while fetch is in flight.
+        await connection.hold("feed")
+        let reloadTask = Task { await host.loadFeed("562") }
+        for _ in 0..<200 where await connection.held == nil { await Task.yield() }
+        let liveDuringFetch = try entry("e107", kind: "message", text: "Live during fetch", from: "coder", ts: "2026-12-23T01:02:00Z")
+        await connection.push(.feedAppended(.init(mission: "562", entries: [liveDuringFetch])))
+        await connection.release()
+        await reloadTask.value
+
+        // Before paging: stale cached e000 is discarded, liveDuringFetch is preserved, pending/header/composer are clear.
+        #expect(hosts.pendingQuestions(for: id).isEmpty)
+        #expect(host.missionHeader("562").pendingAskCount == 0)
+        #expect(host.missionHeader("562").glyph == .working)
+        #expect(!host.missionFeedDetail("562").contains("pending question"))
+        #expect(MissionComposer().freeQuestion(in: hosts, mission: id) == nil)
+        #expect(hosts.feed(for: id).contains { $0.id.local == "e000" } == false)
+        #expect(hosts.feed(for: id).last?.id.local == "e107")
+        #expect(host.feedBefore["562"] == "e007")
+
+        // After explicit older paging: e000 + e001 fold into one single Dismissed row without duplicates.
+        await host.olderFeed("562")
+        #expect(host.feedBefore["562"] == nil)
+        let foldedRows = hosts.feed(for: id).filter { $0.ask?.question.local == "q-gap-dismiss" }
+        #expect(foldedRows.count == 1)
+        #expect(foldedRows[0].id.local == "e000" && foldedRows[0].ask?.open == false && foldedRows[0].ask?.outcome == .dismissed)
+        #expect(hosts.pendingQuestions(for: id).isEmpty)
+
+        // 2. Reverse direction: cached dismissal -> unfollow -> reopened on desktop + >100 messages -> re-enter.
+        host.unfollow("562")
+        let reopenEntry = try JSONValue.object([
+            "id": .string("e108"), "ts": .string("2026-12-23T01:03:00Z"), "from": .string("human"), "to": .array([]),
+            "kind": .string("questionUpdate"), "question": .string("q-gap-dismiss"), "status": .string("reopened"),
+            "asker": .string("lead"), "prompt": .string("Free-text before gap?")
+        ]).decode(Companion.FeedEntry.self)
+        var reopenedFeed = afterGap + [liveDuringFetch, reopenEntry]
+        for i in 109...215 {
+            let ts = String(format: "2026-12-23T02:%02d:%02dZ", (i - 109) / 60, (i - 109) % 60)
+            reopenedFeed.append(try entry(String(format: "e%03d", i), kind: "message", text: "Post-reopen \(i)", from: "coder", ts: ts))
+        }
+        await connection.setFeed("562", .init(entries: reopenedFeed, before: nil))
+        await connection.update { $0.missions[0].asks = [askQ] }
+        await host.loadFeed("562")
+
+        // Before paging: stale cached dismissal is discarded so the reopened ask surfaces immediately as off-page pending.
+        let reopenedPending = hosts.pendingQuestions(for: id)
+        #expect(reopenedPending.map(\.id.local) == ["q-gap-dismiss"])
+        #expect(reopenedPending[0].isOffPage && reopenedPending[0].time == nil)
+        #expect(host.missionHeader("562").pendingAskCount == 1)
+        #expect(host.missionHeader("562").glyph == .answer)
+        #expect(host.missionFeedDetail("562").contains("1 pending question"))
+        #expect(MissionComposer().freeQuestion(in: hosts, mission: id)?.id.local == "q-gap-dismiss")
+
+        // Explicit paging brings e000 + e001 + e108 into one contiguous timeline with a single open Ask row.
+        while host.feedBefore["562"] != nil {
+            await host.olderFeed("562")
+        }
+        let reopenedRows = hosts.feed(for: id).filter { $0.ask?.question.local == "q-gap-dismiss" }
+        #expect(reopenedRows.count == 1)
+        #expect(reopenedRows[0].id.local == "e000" && reopenedRows[0].ask?.open == true && reopenedRows[0].ask?.outcome == nil)
+        #expect(hosts.pendingQuestions(for: id).first?.feedEventID?.local == "e000")
+    }
+
+    @Test func anchorOrderedPendingQuestionsPreserveRelativeOrderAndKeepComposerDraftAcrossArrival() async throws {
+        let older = Companion.Ask(question: "q-older", from: "qa", prompt: "Older unseen choice?", choices: ["Yes", "No"])
+        let askA = Companion.Ask(question: "q-a", from: "coder", prompt: "Loaded free-text A?", choices: nil)
+        let resolved = Companion.Ask(question: "q-resolved", from: "reviewer", prompt: "Already dismissed?", choices: ["Ok"])
+        let askB = Companion.Ask(question: "q-b", from: "lead", prompt: "Newer unseen free-text B?", choices: nil)
+
+        let entryA = try entry("e10", kind: "ask", text: "Loaded free-text A?", from: "coder", question: "q-a", choices: nil, ts: "2026-12-23T01:10:00Z")
+        let entryResolved = try entry("e11", kind: "ask", text: "Already dismissed?", from: "reviewer", question: "q-resolved", choices: ["Ok"], ts: "2026-12-23T01:11:00Z")
+        let dismissResolved = try JSONValue.object([
+            "id": .string("e12"), "ts": .string("2026-12-23T01:12:00Z"), "from": .string("human"), "to": .array([]),
+            "kind": .string("questionUpdate"), "question": .string("q-resolved"), "status": .string("dismissed")
+        ]).decode(Companion.FeedEntry.self)
+
+        let account = try await started(
+            asks: [older, askA],
+            feeds: ["562": .init(entries: [entryA, entryResolved, dismissResolved], before: "e10")]
+        )
+        let hosts = account.hosts
+        let host = try #require(hosts.computer(mac))
+        let connection = account.connection(mac)
+        defer { account.finish() }
+
+        await host.loadFeed("562")
+        let composer = MissionComposer()
+        composer.answer = "Draft reply for A"
+        #expect(hosts.pendingQuestions(for: id).map(\.id.local) == ["q-older", "q-a"])
+        #expect(composer.freeQuestion(in: hosts, mission: id)?.id.local == "q-a")
+
+        // Overview arrives with [older unseen, A, resolved (stale), newer unseen B] BEFORE B's feedAppended:
+        // A anchors relative order so B stays AFTER A, resolved stays suppressed, and composer stays on A with draft intact.
+        let targetBefore = composer.freeQuestion(in: hosts, mission: id)?.id
+        await connection.update { $0.missions[0].asks = [older, askA, resolved, askB] }
+        let pendingBeforeBFeed = hosts.pendingQuestions(for: id)
+        #expect(pendingBeforeBFeed.map(\.id.local) == ["q-older", "q-a", "q-b"])
+        #expect(pendingBeforeBFeed.map(\.isOffPage) == [true, false, true])
+        #expect(composer.freeQuestion(in: hosts, mission: id)?.id == targetBefore)
+        #expect(composer.answer == "Draft reply for A")
+
+        // Feed-only ask F ahead of overview is retained after the anchors without disturbing [older, A, B].
+        await connection.push(.feedAppended(.init(mission: "562", entries: [
+            try entry("e13", kind: "ask", text: "Newer unseen free-text B?", from: "lead", question: "q-b", choices: nil, ts: "2026-12-23T01:13:00Z"),
+            try entry("e14", kind: "ask", text: "Feed-only ahead F?", from: "qa", question: "q-feed-only", choices: ["Go"], ts: "2026-12-23T01:14:00Z")
+        ])))
+        let pendingAfterBFeed = hosts.pendingQuestions(for: id)
+        #expect(pendingAfterBFeed.map(\.id.local) == ["q-older", "q-a", "q-b", "q-feed-only"])
+        #expect(pendingAfterBFeed.map(\.isOffPage) == [true, false, false, false])
+        #expect(composer.freeQuestion(in: hosts, mission: id)?.id == targetBefore)
+        #expect(composer.answer == "Draft reply for A")
+    }
+
+    @Test func pendingBarStateCyclesOldestFirstTogglesReviewAndReconcilesOnLoadOlder() {
+        let q1 = PendingMissionQuestion(
+            question: .init(host: mac, local: "q1"), missionID: id, feedEventID: nil,
+            sender: "qa", prompt: "Off-page oldest?", choices: ["A", "B"], time: nil
+        )
+        let q2 = PendingMissionQuestion(
+            question: .init(host: mac, local: "q2"), missionID: id, feedEventID: FeedID(host: mac, local: "e20"),
+            sender: "reviewer", prompt: "Loaded newer?", choices: [], time: "16:04"
+        )
+        let loadedQ1 = PendingMissionQuestion(
+            question: .init(host: mac, local: "q1"), missionID: id, feedEventID: FeedID(host: mac, local: "e05"),
+            sender: "qa", prompt: "Off-page oldest?", choices: ["A", "B"], time: "15:31"
+        )
+        var state = MissionPendingBarState()
+
+        #expect(!state.isVisible(pendingQuestions: [], visibleAsks: [], stopped: false))
+        #expect(!state.isVisible(pendingQuestions: [q1, q2], visibleAsks: [], stopped: true))
+        #expect(state.isVisible(pendingQuestions: [q1, q2], visibleAsks: [FeedID(host: mac, local: "e20")], stopped: false))
+        #expect(!state.isVisible(pendingQuestions: [loadedQ1, q2], visibleAsks: [FeedID(host: mac, local: "e05"), FeedID(host: mac, local: "e20")], stopped: false))
+
+        // Oldest buried ask selected first, cycling wraps cleanly both forward and backward.
+        #expect(state.currentIndex(in: [q1, q2], visibleAsks: []) == 0)
+        state.step(by: 1, in: [q1, q2], visibleAsks: [])
+        #expect(state.currentIndex(in: [q1, q2], visibleAsks: []) == 1)
+        state.step(by: 1, in: [q1, q2], visibleAsks: [])
+        #expect(state.currentIndex(in: [q1, q2], visibleAsks: []) == 0)
+        state.step(by: -1, in: [q1, q2], visibleAsks: [])
+        #expect(state.currentIndex(in: [q1, q2], visibleAsks: []) == 1)
+        state.step(by: -1, in: [q1, q2], visibleAsks: [])
+        #expect(state.currentIndex(in: [q1, q2], visibleAsks: []) == 0)
+
+        // Toggling Review expands inline sheet for off-page ask; stepping away closes it.
+        state.toggleReview(for: q1)
+        #expect(state.isReviewing(q1, stopped: false))
+        state.step(by: 1, in: [q1, q2], visibleAsks: [])
+        #expect(!state.isReviewing(q1, stopped: false))
+
+        // Re-opening Review and then loading the older page closes sheet and returns the newly loaded FeedID to jump to.
+        state.toggleReview(for: q1)
+        #expect(state.isReviewing(q1, stopped: false))
+        let jumpID = state.reconcile(with: [loadedQ1, q2], visibleAsks: [])
+        #expect(jumpID == FeedID(host: mac, local: "e05"))
+        #expect(state.reviewingQuestionID == nil)
+
+        // Compact resolved row height estimator returns compact height vs pending card height.
+        let pendingCard = DemoFeedEvent(
+            id: FeedID(host: mac, local: "k1"), sender: "qa", recipient: nil, kind: "ASK", text: "Install?", time: "15:31",
+            ask: .init(question: .init(host: mac, local: "q1"), choices: ["A", "B", "C", "D", "E", "F"], open: true, outcome: nil)
+        )
+        let resolvedRow = DemoFeedEvent(
+            id: FeedID(host: mac, local: "k1"), sender: "qa", recipient: nil, kind: "ASK", text: "Install?", time: "15:31",
+            ask: .init(question: .init(host: mac, local: "q1"), choices: ["A", "B", "C", "D", "E", "F"], open: false, outcome: .answered(choice: "A", note: "Friday"))
+        )
+        let goalRow = DemoFeedEvent(id: FeedID(host: mac, local: "g1"), sender: "you", recipient: nil, kind: "GOAL", text: "Ship #10.", time: "15:28", ask: nil)
+        let pendingEst = MissionFeedRowHeightEstimator.estimate(for: pendingCard, contentWidth: 393, bodyFontSize: 15, metaFontSize: 12, avatarSize: 28, choiceMinHeight: 40, askScrollHeight: 280)
+        let resolvedEst = MissionFeedRowHeightEstimator.estimate(for: resolvedRow, contentWidth: 393, bodyFontSize: 15, metaFontSize: 12, avatarSize: 28, choiceMinHeight: 40, askScrollHeight: 280)
+        let goalEst = MissionFeedRowHeightEstimator.estimate(for: goalRow, contentWidth: 393, bodyFontSize: 15, metaFontSize: 12, avatarSize: 28, choiceMinHeight: 40, askScrollHeight: 280)
+        #expect(resolvedEst < pendingEst - 150)
+        #expect(goalEst >= 56 && goalEst < 120)
+    }
+
+    @Test func olderHostGatesDismissAndReopenWhileKeepingLegacyGoalAndRouterFallback() async throws {
+        let ask = Companion.Ask(question: "legacy-q", from: "coder", prompt: "Legacy?", choices: ["Yes"])
+        let account = try await started(
+            asks: [ask],
+            features: legacyFeatures(),
+            feeds: ["562": .init(entries: [
+                try signalEntry("s0", signal: "mission_goal", payload: .object(["text": .string("Legacy goal")]), ts: "2026-12-23T01:00:00Z"),
+                try entry("a1", kind: "ask", text: "Legacy?", from: "router", question: "legacy-q", choices: ["Yes"], ts: "2026-12-23T01:01:00Z")
+            ], before: nil)]
+        )
+        let hosts = account.hosts
+        let host = try #require(hosts.computer(mac))
+        defer { account.finish() }
+
+        await host.loadFeed("562")
+        let feed = hosts.feed(for: id)
+        #expect(feed.count == 2)
+        #expect(feed[0].sender == "you" && feed[0].text == "Legacy goal" && feed[0].kind == nil)
+        #expect(feed[1].sender == "coder" && feed[1].ask?.open == true)
+        #expect(!(await hosts.dismissQuestion(.init(host: mac, local: "legacy-q"), in: id)))
+        #expect(!(await hosts.reopenQuestion(.init(host: mac, local: "legacy-q"), in: id)))
+        #expect(await hosts.answer(.init(host: mac, local: "legacy-q"), choice: "Yes"))
+        #expect(hosts.feed(for: id)[1].ask?.open == false && hosts.feed(for: id)[1].ask?.answer == "Yes")
+    }
+
+    @Test func hostedMissionFeedCoversGoalDismissReopenReplacedJumpStickyBarAndOffPageReview() async throws {
+        let mid = MissionID(host: mac, local: "562")
+        var allEntries: [Companion.FeedEntry] = [
+            try signalEntry("e000", signal: "mission_start", payload: .object(["title": .string("Live Lifecycle")]), from: "system", ts: "2026-12-23T01:00:00Z"),
+            try entry("e001", kind: "ask", text: "Off-page install?", from: "qa", question: "q-off", choices: ["Authorize", "Skip"], ts: "2026-12-23T01:01:00Z")
+        ]
+        for i in 2...110 {
+            let ts = String(format: "2026-12-23T01:%02d:%02dZ", i / 60, i % 60)
+            allEntries.append(try entry(String(format: "e%03d", i), kind: "message", text: "History message \(i)", from: "coder", ts: ts))
+        }
+        // Page 1 (newest 100) has e013..e112: include replaced ask, replacement ask (pending), and a free-text ask.
+        allEntries.append(try JSONValue.object([
+            "id": .string("e111"), "ts": .string("2026-12-23T02:00:00Z"), "from": .string("qa"), "to": .array([]),
+            "kind": .string("ask"), "question": .string("q-old"), "prompt": .string("Superseded prompt?"),
+            "choices": .array([.string("Old")]),
+            "outcome": .object(["kind": .string("replaced"), "replacement": .string("q-new"), "reason": .string("Narrowed")])
+        ]).decode(Companion.FeedEntry.self))
+        allEntries.append(try JSONValue.object([
+            "id": .string("e112"), "ts": .string("2026-12-23T02:01:00Z"), "from": .string("qa"), "to": .array([]),
+            "kind": .string("ask"), "question": .string("q-new"), "prompt": .string("Approve combined patch?"),
+            "choices": .array([.string("Approve"), .string("Block")]),
+            "replaces": .string("q-old"), "reason": .string("Narrowed")
+        ]).decode(Companion.FeedEntry.self))
+
+        let account = try await started(
+            asks: [
+                .init(question: "q-off", from: "qa", prompt: "Off-page install?", choices: ["Authorize", "Skip"]),
+                .init(question: "q-new", from: "qa", prompt: "Approve combined patch?", choices: ["Approve", "Block"])
+            ],
+            feeds: ["562": .init(goal: "Ship mission feed #10 cleanly.", entries: allEntries, before: nil)]
+        )
+        let store = account.hosts
+        let host = try #require(store.computer(mac))
+        defer { account.finish() }
+
+        let controller = UIHostingController(rootView: ContentView().environment(store))
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let prev = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil; prev?.makeKey() }
+        controller.view.frame = window.bounds
+        controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(150))
+
+        store.path.append(.mission(mid))
+        for _ in 0..<80 {
+            if let nav = SwipeBackDelegate.shared.navigation,
+               nav.viewControllers.count == 2,
+               nav.transitionCoordinator == nil,
+               host.feeds["562"]?.count == 100 {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try await Task.sleep(for: .milliseconds(350))
+        window.layoutIfNeeded()
+
+        func findA11y(identifier: String? = nil, labelContains: String? = nil) -> NSObject? {
+            var visited: Set<ObjectIdentifier> = []
+            func walk(_ node: Any) -> NSObject? {
+                let obj = node as AnyObject
+                guard visited.insert(ObjectIdentifier(obj)).inserted else { return nil }
+                if let el = node as? NSObject {
+                    if let identifier, let id = el.value(forKey: "accessibilityIdentifier") as? String, id == identifier {
+                        return el
+                    }
+                    if let labelContains, let label = el.accessibilityLabel, label.contains(labelContains) {
+                        return el
+                    }
+                    if let children = el.accessibilityElements {
+                        for c in children { if let f = walk(c) { return f } }
+                    } else {
+                        let count = el.accessibilityElementCount()
+                        if count != NSNotFound && count > 0 {
+                            for i in 0..<count {
+                                if let c = el.accessibilityElement(at: i), let f = walk(c) { return f }
+                            }
+                        }
+                    }
+                }
+                if let v = node as? UIView {
+                    for s in v.subviews { if let f = walk(s) { return f } }
+                }
+                return nil
+            }
+            return walk(window)
+        }
+
+        // 1. Sticky bar is visible because q-off is off-page (2 pending), shows Earlier page + Review button.
+        #expect(findA11y(identifier: "mission.pendingBar") != nil)
+        let reviewBtn = try #require(findA11y(identifier: "mission.askReview"))
+        #expect(reviewBtn.accessibilityActivate())
+        try await Task.sleep(for: .milliseconds(250))
+        window.layoutIfNeeded()
+        #expect(findA11y(identifier: "mission.askReviewSheet") != nil)
+        #expect(findA11y(identifier: "mission.askReview.loadOlder") != nil)
+        #expect(findA11y(identifier: "mission.askReview.dismiss") != nil)
+        #expect(findA11y(labelContains: "→ you") != nil)
+
+        // 2. Stepper switches from 1/2 (off-page) to 2/2 (loaded) and hides review sheet.
+        let nextBtn = try #require(findA11y(identifier: "mission.askNext"))
+        #expect(nextBtn.accessibilityActivate())
+        try await Task.sleep(for: .milliseconds(200))
+        window.layoutIfNeeded()
+        #expect(findA11y(identifier: "mission.askReviewSheet") == nil)
+        #expect(findA11y(identifier: "mission.askJump") != nil)
+
+        // 3. Dismiss loaded ask via header × Dismiss button -> collapses to Dismissed by you + Reopen button.
+        let dismissBtn = try #require(findA11y(identifier: "mission.ask.dismiss"))
+        #expect(dismissBtn.accessibilityActivate())
+        try await Task.sleep(for: .milliseconds(300))
+        window.layoutIfNeeded()
+        #expect(findA11y(identifier: "mission.askDismissed") != nil)
+        let reopenBtn = try #require(findA11y(identifier: "mission.ask.reopen"))
+        #expect(reopenBtn.accessibilityActivate())
+        try await Task.sleep(for: .milliseconds(300))
+        window.layoutIfNeeded()
+        #expect(findA11y(identifier: "mission.ask") != nil)
+
+        // 4. Replaced row shows View new question button cleanly alongside Runner Light + XL text size.
+        #expect(findA11y(identifier: "mission.askReplaced") != nil)
+        #expect(findA11y(identifier: "mission.ask.viewReplacement") != nil)
+
+        defer { Palette.apply(.runner) }
+        store.appearance.mode = .light
+        store.appearance.lightTheme = .runnerLight
+        store.appearance.textSize = .extraLarge
+        try await Task.sleep(for: .milliseconds(200))
+        window.layoutIfNeeded()
+        #expect(findA11y(identifier: "mission.ask") != nil)
+        #expect(findA11y(identifier: "mission.ask.dismiss") != nil)
     }
 }

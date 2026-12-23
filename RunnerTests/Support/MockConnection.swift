@@ -7,7 +7,7 @@ import Testing
 /// `connects: false` leaves the connection state to the test. Like a real host, a simulated attach holds its reply until the
 /// snapshot is applied, so a test without a renderer credits it with `appliedOutput(through:)` and can't await `drainCommands()`.
 actor MockConnection: CompanionConnection {
-    static let actionFeatures = ["close", "stop", "markViewed", "resume", "restart", "fork", "rename", "archive", "pin", "stopMission", "resumeMission", "linkMission", "unlinkMission", "catalog", "crew", "role", "startChat", "startMission", "startShell", "layout", "move", "createProject", "deleteProject", "folders"]
+    static let actionFeatures = ["close", "stop", "markViewed", "resume", "restart", "fork", "rename", "archive", "pin", "stopMission", "resumeMission", "linkMission", "unlinkMission", "dismissQuestion", "reopenQuestion", "catalog", "crew", "role", "startChat", "startMission", "startShell", "layout", "move", "createProject", "deleteProject", "folders"]
     static let features = ["post", "answer", "takeControl", "viewport"] + actionFeatures
     static let pairingSecret = "AQIDBAUGBwgJCgsMDQ4PEA"
     static let expiredSecret = "AAAAAAAAAAAAAAAAAAAAAA"
@@ -54,6 +54,7 @@ actor MockConnection: CompanionConnection {
     private var onBeforeDeleteProject: (@Sendable (inout Companion.Overview) -> Void)?
     private var overviewFailures: [ServiceFailure] = []
     private var feeds: [String: Companion.FeedPage]
+    private var dismissedAsks: [String: [String: Companion.Ask]] = [:]
     private var transcripts: [String: Data]
     private var failure: ServiceFailure?
     private var holding: String?
@@ -153,6 +154,7 @@ actor MockConnection: CompanionConnection {
         await push(.overview(overview))
     }
     func setFailure(_ value: ServiceFailure?) { failure = value }
+    func setFeed(_ mission: String, _ page: Companion.FeedPage) { feeds[mission] = page }
     func setTranscript(_ session: String, _ data: Data) { transcripts[session] = data }
     func setCatalog(_ value: Companion.Catalog) {
         catalog = value
@@ -371,7 +373,7 @@ actor MockConnection: CompanionConnection {
                 return .init(handle: slot.handle, session: session, lead: slot.lead)
             }
             overview.missions.append(.init(id: id, project: request.project, title: request.title, crew: crew.name, state: WireValue(.running), pinned: false, members: members, asks: [], shells: []))
-            feeds[id] = .init(entries: [], before: nil)
+            feeds[id] = .init(goal: request.goal, entries: [], before: nil)
             await pushOverview(generation: token)
             return try value(Companion.MissionResult(mission: id))
         case .move(let request):
@@ -519,9 +521,10 @@ actor MockConnection: CompanionConnection {
             await pushOverview(generation: token)
         case .overview: return try value(overview)
         case .feed(let request):
-            let all = feeds[request.mission]?.entries ?? []
+            let page = feeds[request.mission]
+            let all = page?.entries ?? []
             let end = request.before.flatMap { cursor in all.firstIndex { $0.id == cursor } } ?? all.count, start = max(0, end - Int(request.limit))
-            return try value(Companion.FeedPage(entries: Array(all[start..<end]), before: start > 0 ? all[start].id : nil))
+            return try value(Companion.FeedPage(goal: request.before == nil ? page?.goal : nil, entries: Array(all[start..<end]), before: start > 0 ? all[start].id : nil))
         case .follow(let request): followed.insert(request.mission)
         case .unfollow(let request): followed.remove(request.mission)
         case .answer(let request):
@@ -534,6 +537,26 @@ actor MockConnection: CompanionConnection {
                 overview.sessions[session]?.status = WireValue(.working)
             }
             await append(request.mission, content: .answer(question: request.question, text: request.text), to: [], generation: token)
+            await pushOverview(generation: token)
+        case .dismissQuestion(let request):
+            guard let index = overview.missions.firstIndex(where: { $0.id == request.mission }),
+                  let ask = overview.missions[index].asks.first(where: { $0.question == request.question }) else {
+                throw ServiceFailure(code: "failed", message: "question is not pending")
+            }
+            overview.missions[index].asks.removeAll { $0.question == request.question }
+            dismissedAsks[request.mission, default: [:]][request.question] = ask
+            if let session = overview.missions[index].members.first(where: { $0.handle == ask.from })?.session {
+                overview.sessions[session]?.status = WireValue(.working)
+            }
+            await append(request.mission, content: .questionUpdate(question: request.question, status: WireValue(.dismissed), reason: nil, asker: ask.from, prompt: ask.prompt), to: [], generation: token)
+            await pushOverview(generation: token)
+        case .reopenQuestion(let request):
+            guard let index = overview.missions.firstIndex(where: { $0.id == request.mission }),
+                  let ask = dismissedAsks[request.mission]?.removeValue(forKey: request.question) else {
+                throw ServiceFailure(code: "failed", message: "question is not dismissed")
+            }
+            overview.missions[index].asks.append(ask)
+            await append(request.mission, content: .questionUpdate(question: request.question, status: WireValue(.reopened), reason: nil, asker: ask.from, prompt: ask.prompt), to: [], generation: token)
             await pushOverview(generation: token)
         case .post(let request): await append(request.mission, content: .message(request.text), to: request.to, generation: token)
         case .attach(let request):
@@ -715,9 +738,20 @@ actor MockConnection: CompanionConnection {
         }
         await push(.overview(overview), generation: token)
     }
+    private func nextTimestamp(for mission: String) -> String {
+        let defaultTS = "2026-10-26T09:53:00Z"
+        let formatter = ISO8601DateFormatter()
+        let base = formatter.date(from: defaultTS) ?? Date(timeIntervalSince1970: 0)
+        guard let latest = (feeds[mission]?.entries ?? []).compactMap({ formatter.date(from: $0.ts) }).max(),
+              latest >= base else {
+            return defaultTS
+        }
+        return formatter.string(from: latest.addingTimeInterval(1))
+    }
     private func append(_ mission: String, content: Companion.FeedContent, to: [String], generation token: Int) async {
         sequence += 1
-        let entry = try! JSONDecoder().decode(Companion.FeedEntry.self, from: JSONEncoder().encode(Entry(id: "mock-\(sequence)", ts: "2026-10-26T09:53:00Z", from: "you", to: to, content: content)))
+        let ts = nextTimestamp(for: mission)
+        let entry = try! JSONDecoder().decode(Companion.FeedEntry.self, from: JSONEncoder().encode(Entry(id: "mock-\(sequence)", ts: ts, from: "human", to: to, content: content)))
         feeds[mission, default: .init(entries: [], before: nil)].entries.append(entry)
         if followed.contains(mission) { await push(.feedAppended(.init(mission: mission, entries: [entry])), generation: token) }
     }

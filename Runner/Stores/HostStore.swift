@@ -24,24 +24,40 @@ final class HostStore {
     var isReconnecting: Bool { state == .connecting || state == .reconnecting }
     var isLoadingOverview: Bool { overview == nil && (state == .connecting || state == .connected && firstOverviewPending) }
     private(set) var feeds: [String: [Companion.FeedEntry]] = [:]
+    private(set) var feedGoals: [String: String] = [:]
     private(set) var feedBefore: [String: String] = [:]
     private var questionAskers: [String: [String: String]] = [:]
     struct FeedProjectionKey: Equatable {
         var entriesVersion: UInt64
+        var feedGoal: String?
         var missionExists: Bool
-        var openQuestions: Set<String>
+        var supportsQuestionLifecycle: Bool
+        var overviewAsks: [Companion.Ask]
         var rememberedAskers: [String: String]
     }
     @ObservationIgnored private var feedVersions: [String: UInt64] = [:]
     @ObservationIgnored private var feedEntryIDs: [String: Set<String>] = [:]
     @ObservationIgnored private var feedAskSenders: [String: [String: String]] = [:]
     @ObservationIgnored private var feedProjections: [String: MissionFeedProjection] = [:]
+    @ObservationIgnored private var liveFeedMissions: Set<String> = []
     private static let ignoredAskSenders: Set<String> = ["router", "human", "you"]
     private(set) var error: String?
     private(set) var posting: Set<String> = []
     private(set) var answering: Set<String> = []
+    private(set) var dismissing: Set<String> = []
+    private(set) var reopening: Set<String> = []
     private(set) var features: Set<String> = []
     private(set) var lastFeatures: Set<String> = []
+
+    var activeFeatures: Set<String> {
+        state == .connected && !features.isEmpty ? features : lastFeatures
+    }
+    var supportsQuestionLifecycle: Bool {
+        activeFeatures.contains("dismissQuestion")
+    }
+    func isMutatingQuestion(_ question: String) -> Bool {
+        answering.contains(question) || dismissing.contains(question) || reopening.contains(question)
+    }
     struct PendingTabCleanup: Equatable, Sendable {
         let tabID: String
         let project: String?
@@ -170,6 +186,7 @@ final class HostStore {
         }
         if feeds.isEmpty && !previous.feeds.isEmpty {
             feeds = previous.feeds
+            feedGoals = previous.feedGoals
             feedBefore = previous.feedBefore
             questionAskers = previous.questionAskers
             feedEntryIDs = previous.feedEntryIDs
@@ -177,6 +194,7 @@ final class HostStore {
             feedVersions = previous.feedVersions
         }
         following.formUnion(previous.following)
+        liveFeedMissions.formUnion(previous.liveFeedMissions)
         locallyRead.formUnion(previous.locallyRead)
         if viewedSessions.isEmpty && !previous.viewedSessions.isEmpty {
             viewedSessions = previous.viewedSessions
@@ -361,12 +379,12 @@ final class HostStore {
         releaseCachedState()
     }
     func releaseCachedState() {
-        overview = nil; firstOverviewPending = false; overviewCurrent = false; feeds = [:]; feedBefore = [:]; questionAskers = [:]
-        feedVersions = [:]; feedEntryIDs = [:]; feedAskSenders = [:]
+        overview = nil; firstOverviewPending = false; overviewCurrent = false; feeds = [:]; feedGoals = [:]; feedBefore = [:]; questionAskers = [:]
+        feedVersions = [:]; feedEntryIDs = [:]; feedAskSenders = [:]; liveFeedMissions = []
         for projection in feedProjections.values {
             projection.cacheKey = nil
             projection.update(hasEarlier: false)
-            projection.update(events: [])
+            projection.update(events: [], pendingQuestions: [], askEventIDs: [:])
         }
         feedProjections = [:]
         following = []
@@ -388,7 +406,7 @@ final class HostStore {
         homeFolder = nil; homeTask?.task.cancel(); homeTask = nil
     }
     var hasCachedState: Bool {
-        overview != nil || !feeds.isEmpty || !feedBefore.isEmpty || !questionAskers.isEmpty
+        overview != nil || !feeds.isEmpty || !feedGoals.isEmpty || !feedBefore.isEmpty || !questionAskers.isEmpty
             || !feedEntryIDs.isEmpty || !feedProjections.isEmpty || !following.isEmpty || !terminals.isEmpty
             || !locallyRead.isEmpty || !viewedSessions.isEmpty || !sessionStatusEpochs.isEmpty || !ackedViewedEpochs.isEmpty || !startingTransitions.isEmpty || !pendingStartingMissions.isEmpty
             || catalog != nil || !projectPaths.isEmpty || !lastFeatures.isEmpty
@@ -487,6 +505,7 @@ final class HostStore {
             latencyMs = nil
             features = Set(welcome.features)
             lastFeatures = features
+            refreshAllCachedFeedProjections()
             let recovery = currentRecoveryToken
             onWelcome?()
             guard isCurrentRecovery(recovery) else { return }
@@ -616,6 +635,7 @@ final class HostStore {
             switch message {
             case .welcome(let value):
                 features = Set(value.features); lastFeatures = features
+                refreshAllCachedFeedProjections()
                 let resumable = features.contains("terminalResume")
                 for terminal in terminals.values { terminal.setCanResume(resumable) }
                 onWelcome?()
@@ -643,7 +663,9 @@ final class HostStore {
                 }
                 if let terminal = terminals[value.session] { updateAgentTerminal(value.session, terminal) }
                 if viewingActive, isViewingSession(value.session) { markRead(value.session) }
-            case .feedAppended(let value): mergeFeed(value.mission, value.entries)
+            case .feedAppended(let value):
+                liveFeedMissions.insert(value.mission)
+                mergeFeed(value.mission, value.entries)
             case .snapshot(let value): terminalMessage(value.session, message, applied); return
             case .output(let value): terminalMessage(value.session, message, applied); return
             case .resized(let value): terminalMessage(value.session, message, applied); return
@@ -774,29 +796,66 @@ final class HostStore {
     }
     private func fetchFollowedFeed(_ mission: String, token: RecoveryToken) async {
         guard isCurrentRecovery(token), following.contains(mission) else { return }
+        let preFetchIDs = feedEntryIDs[mission] ?? []
         do {
             _ = try await connection.request { .follow(.init(id: $0, mission: mission)) }
             guard isCurrentRecovery(token), following.contains(mission) else { return }
             let page = try await connection.request { .feed(.init(id: $0, mission: mission, before: nil, limit: 100)) }.decode(Companion.FeedPage.self)
             guard isCurrentRecovery(token), following.contains(mission) else { return }
-            mergeFeed(mission, page.entries); setFeedBefore(page.before, for: mission)
+            applyFreshFeedHead(mission, page: page, preFetchIDs: preFetchIDs)
             missionErrors[mission] = nil
         } catch {
             guard isCurrentRecovery(token), following.contains(mission) else { return }
             missionErrors[mission] = (error as? ServiceFailure)?.message ?? error.localizedDescription
-            return
-        }
-        // A cached ask can precede a gap left while unfollowed; page back through this load's window to reach it.
-        while let before = feedBefore[mission], missingOpenAsk(mission, since: before) {
-            guard isCurrentRecovery(token), following.contains(mission) else { return }
-            await olderFeed(mission)
-            guard isCurrentRecovery(token), following.contains(mission) else { return }
-            if feedBefore[mission] == before { return }
         }
     }
-    private func missingOpenAsk(_ mission: String, since before: String) -> Bool {
-        let asked = Set((feeds[mission] ?? []).drop(while: { $0.id != before }).compactMap { if case .ask(let question, _, _) = $0.content { question } else { nil } })
-        return self.mission(mission)?.asks.contains { !asked.contains($0.question) } == true
+    private func applyFreshFeedHead(_ mission: String, page: Companion.FeedPage, preFetchIDs: Set<String>) {
+        setFeedGoal(page.goal, for: mission)
+        liveFeedMissions.insert(mission)
+        let pageIDs = Set(page.entries.map(\.id))
+        let disconnectedGap = page.before != nil
+            && !preFetchIDs.isEmpty
+            && !page.entries.isEmpty
+            && pageIDs.isDisjoint(with: preFetchIDs)
+        if disconnectedGap {
+            replaceFeedKeepingLiveAppends(mission, headEntries: page.entries, discardIDs: preFetchIDs)
+            setFeedBefore(page.before, for: mission)
+        } else {
+            mergeFeed(mission, page.entries)
+            let mergedOldestID = _feeds[mission]?.first?.id
+            if preFetchIDs.isEmpty
+                || page.entries.isEmpty
+                || mergedOldestID.map(pageIDs.contains) ?? true {
+                setFeedBefore(page.before, for: mission)
+            }
+        }
+        refreshFeedProjectionIfCached(mission)
+    }
+    private func replaceFeedKeepingLiveAppends(
+        _ mission: String,
+        headEntries: [Companion.FeedEntry],
+        discardIDs: Set<String>
+    ) {
+        let liveDuringFetch = (_feeds[mission] ?? []).filter { !discardIDs.contains($0.id) }
+        var byID = Dictionary(uniqueKeysWithValues: liveDuringFetch.map { ($0.id, $0) })
+        for entry in headEntries { byID[entry.id] = entry }
+        let sorted = byID.values.sorted(by: Self.isOrderedBefore)
+        feeds[mission] = sorted
+        feedEntryIDs[mission] = Set(byID.keys)
+        var askSenders: [String: String] = [:]
+        for entry in sorted {
+            recordAskSender(from: entry, into: &askSenders)
+        }
+        feedAskSenders[mission] = askSenders
+        feedVersions[mission, default: 0] &+= 1
+        refreshFeedProjectionIfCached(mission)
+    }
+    private func setFeedGoal(_ goal: String?, for mission: String) {
+        let trimmed = goal?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = trimmed?.isEmpty == false ? trimmed : nil
+        if feedGoals[mission] != normalized {
+            feedGoals[mission] = normalized
+        }
     }
     func olderFeed(_ mission: String) async {
         guard state == .connected, let before = feedBefore[mission] else { return }
@@ -842,6 +901,25 @@ final class HostStore {
         }
         return true
     }
+    private func recordAskSender(from entry: Companion.FeedEntry, into map: inout [String: String]) {
+        switch entry.content {
+        case .ask(let question, _, _, _, _, _):
+            if map[question] == nil {
+                map[question] = entry.from
+            }
+        case .questionUpdate(let question, let status, _, let asker?, _):
+            let validStatus: Bool = switch status.effective {
+            case .withdrawn: true
+            case .dismissed, .reopened: entry.from == "human"
+            case .unknown: false
+            }
+            if validStatus, !Self.ignoredAskSenders.contains(asker), !asker.isEmpty, map[question] == nil {
+                map[question] = asker
+            }
+        default:
+            break
+        }
+    }
     private func mergeFeed(_ mission: String, _ entries: [Companion.FeedEntry]) {
         if _feeds[mission] != nil, entries.isEmpty { return }
         if canAppendStrictlyOrdered(entries, to: mission) {
@@ -849,12 +927,12 @@ final class HostStore {
             withMutation(keyPath: \.feeds) {
                 _feeds[mission]?.append(contentsOf: entries)
             }
+            var senders = feedAskSenders[mission] ?? [:]
             for entry in entries {
                 feedEntryIDs[mission]?.insert(entry.id)
-                if case .ask(let question, _, _) = entry.content, feedAskSenders[mission]?[question] == nil {
-                    feedAskSenders[mission, default: [:]][question] = entry.from
-                }
+                recordAskSender(from: entry, into: &senders)
             }
+            feedAskSenders[mission] = senders
             feedVersions[mission, default: 0] &+= 1
             appendToCachedFeedProjectionIfEligible(mission, entries: entries, previousKey: previousKey)
             return
@@ -868,9 +946,7 @@ final class HostStore {
         feedEntryIDs[mission] = Set(byID.keys)
         var askSenders: [String: String] = [:]
         for entry in sorted {
-            if case .ask(let question, _, _) = entry.content, askSenders[question] == nil {
-                askSenders[question] = entry.from
-            }
+            recordAskSender(from: entry, into: &askSenders)
         }
         feedAskSenders[mission] = askSenders
         feedVersions[mission, default: 0] &+= 1
@@ -883,6 +959,27 @@ final class HostStore {
         }
         return questionAskers[mission]?[question]
     }
+    func pendingQuestions(for mission: String) -> [PendingMissionQuestion] {
+        guard let overviewMission = self.mission(mission) else { return [] }
+        if (following.contains(mission) || liveFeedMissions.contains(mission)),
+           let entries = feeds[mission], !entries.isEmpty {
+            return feedProjection(for: mission).pendingQuestions
+        }
+        let hostID = HostID(rawValue: computer.id)
+        let missionID = MissionID(host: hostID, local: mission)
+        return overviewMission.asks.map { ask in
+            let sender: String? = Self.ignoredAskSenders.contains(ask.from) || ask.from.isEmpty ? nil : ask.from
+            return PendingMissionQuestion(
+                question: InteractionID(host: hostID, local: ask.question),
+                missionID: missionID,
+                feedEventID: nil,
+                sender: sender,
+                prompt: ask.prompt,
+                choices: ask.choices ?? [],
+                time: nil
+            )
+        }
+    }
     func feedProjection(for mission: String) -> MissionFeedProjection {
         if let existing = feedProjections[mission] {
             return existing
@@ -894,14 +991,13 @@ final class HostStore {
         return projection
     }
     private func feedProjectionKey(for mission: String) -> FeedProjectionKey {
-        guard let entries = _feeds[mission], !entries.isEmpty else {
-            return FeedProjectionKey(entriesVersion: 0, missionExists: false, openQuestions: [], rememberedAskers: [:])
-        }
         let overviewMission = _overview?.missions.first { $0.id == mission }
         return FeedProjectionKey(
             entriesVersion: feedVersions[mission] ?? 0,
+            feedGoal: _feedGoals[mission],
             missionExists: overviewMission != nil,
-            openQuestions: Set((overviewMission?.asks ?? []).map(\.question)),
+            supportsQuestionLifecycle: supportsQuestionLifecycle,
+            overviewAsks: overviewMission?.asks ?? [],
             rememberedAskers: _questionAskers[mission] ?? [:]
         )
     }
@@ -917,11 +1013,17 @@ final class HostStore {
         projection.cacheKey = key
         let projected = buildProjectedFeed(
             for: mission,
-            openQuestions: key.openQuestions,
+            feedGoal: key.feedGoal,
+            overviewAsks: key.overviewAsks,
             missionExists: key.missionExists,
+            supportsQuestionLifecycle: key.supportsQuestionLifecycle,
             rememberedAskers: key.rememberedAskers
         )
-        projection.update(events: projected)
+        projection.update(
+            events: projected.events,
+            pendingQuestions: projected.pendingQuestions,
+            askEventIDs: projected.askEventIDs
+        )
     }
     private func appendToCachedFeedProjectionIfEligible(
         _ mission: String,
@@ -929,13 +1031,16 @@ final class HostStore {
         previousKey: FeedProjectionKey?
     ) {
         guard let projection = feedProjections[mission] else { return }
-        // Only message, signal and unknown entries are self-contained; ask/answer can update prior ask cards or open-ask state.
+        let goal = _feedGoals[mission]
+        // Only self-contained message, non-goal-triggering signal, and unknown entries can append without refolding.
         let canAppendIncrementally = previousKey != nil
             && projection.cacheKey == previousKey
             && entries.allSatisfy { entry in
                 switch entry.content {
-                case .message, .signal, .unknown: true
-                case .ask, .answer: false
+                case .message, .unknown: true
+                case .signal(let signal, _):
+                    signal != "mission_start" || goal == nil
+                case .ask, .answer, .questionUpdate: false
                 }
             }
         guard canAppendIncrementally, var nextKey = previousKey else {
@@ -947,92 +1052,380 @@ final class HostStore {
         projection.cacheKey = nextKey
         let hostID = HostID(rawValue: _computer.id)
         let appended = entries.map { entry in
-            projectEntry(
+            projectSimpleEntry(
                 entry,
                 mission: mission,
                 hostID: hostID,
-                answers: [:],
-                askSenders: [:],
-                openQuestions: nextKey.openQuestions,
-                missionExists: nextKey.missionExists,
-                rememberedAskers: nextKey.rememberedAskers
+                allowLegacyMissionGoal: goal == nil
             )
         }
         projection.append(events: appended)
     }
+    private struct ProjectedFeedResult {
+        var events: [DemoFeedEvent]
+        var pendingQuestions: [PendingMissionQuestion]
+        var askEventIDs: [String: FeedID]
+    }
     private func buildProjectedFeed(
         for mission: String,
-        openQuestions: Set<String>,
+        feedGoal: String?,
+        overviewAsks: [Companion.Ask],
         missionExists: Bool,
+        supportsQuestionLifecycle: Bool,
         rememberedAskers: [String: String]
-    ) -> [DemoFeedEvent] {
-        guard let entries = _feeds[mission], !entries.isEmpty else { return [] }
+    ) -> ProjectedFeedResult {
         let hostID = HostID(rawValue: _computer.id)
+        let missionID = MissionID(host: hostID, local: mission)
+        let entries = _feeds[mission] ?? []
         let askSenders = feedAskSenders[mission] ?? [:]
-        var answers: [String: String] = [:]
-        for entry in entries {
-            if case .answer(let question, let text) = entry.content {
-                answers[question] = text
+        let openQuestionIDs = Set(overviewAsks.map(\.question))
+        let overviewAskers = Dictionary(overviewAsks.map { ($0.question, $0.from) }, uniquingKeysWith: { first, _ in first })
+
+        func resolvedAsker(_ question: String, explicit: String? = nil) -> String? {
+            guard missionExists else { return nil }
+            if let explicit, !Self.ignoredAskSenders.contains(explicit), !explicit.isEmpty {
+                return explicit
+            }
+            if let from = askSenders[question], !Self.ignoredAskSenders.contains(from), !from.isEmpty {
+                return from
+            }
+            if let remembered = rememberedAskers[question], !Self.ignoredAskSenders.contains(remembered), !remembered.isEmpty {
+                return remembered
+            }
+            if let fromOverview = overviewAskers[question], !Self.ignoredAskSenders.contains(fromOverview), !fromOverview.isEmpty {
+                return fromOverview
+            }
+            return nil
+        }
+
+        func normalizedNote(_ value: String?) -> String? {
+            guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+            return trimmed
+        }
+
+        func convertOutcome(_ wire: Companion.QuestionOutcome?) -> DemoFeedAskOutcome? {
+            guard let wire else { return nil }
+            switch wire {
+            case .answered(let choice, let note):
+                return .answered(choice: choice, note: normalizedNote(note))
+            case .dismissed:
+                return .dismissed
+            case .withdrawn(let reason):
+                return .withdrawn(reason: reason.trimmingCharacters(in: .whitespacesAndNewlines))
+            case .replaced(let replacement, let reason):
+                return .replaced(replacement: replacement, reason: reason.trimmingCharacters(in: .whitespacesAndNewlines))
+            case .unknown:
+                return .unknown
             }
         }
+
         var projected: [DemoFeedEvent] = []
-        projected.reserveCapacity(entries.count)
+        projected.reserveCapacity(entries.count + (feedGoal == nil ? 0 : 1))
+        var askIndexByQuestion: [String: Int] = [:]
+        var partialIndexByQuestion: [String: Int] = [:]
+        var resolvedPartialQuestions: Set<String> = []
+        var hasPartialRows = false
+
         for entry in entries {
-            projected.append(projectEntry(
-                entry,
-                mission: mission,
-                hostID: hostID,
-                answers: answers,
-                askSenders: askSenders,
-                openQuestions: openQuestions,
-                missionExists: missionExists,
-                rememberedAskers: rememberedAskers
-            ))
+            let defaultSender = Hosts.feedSender(entry.from)
+            let defaultTarget = Hosts.feedTarget(entry.to.first)
+            let time = Hosts.feedTime(entry.ts)
+
+            switch entry.content {
+            case .message, .unknown:
+                projected.append(projectSimpleEntry(entry, mission: mission, hostID: hostID, allowLegacyMissionGoal: feedGoal == nil))
+
+            case .signal(let signal, _):
+                projected.append(projectSimpleEntry(entry, mission: mission, hostID: hostID, allowLegacyMissionGoal: feedGoal == nil))
+                if signal == "mission_start", let goal = feedGoal, !goal.isEmpty {
+                    projected.append(DemoFeedEvent(
+                        id: FeedID(host: hostID, local: "\(entry.id):goal"),
+                        sender: "you",
+                        recipient: nil,
+                        kind: "GOAL",
+                        text: goal,
+                        time: time,
+                        ask: nil
+                    ))
+                }
+
+            case .ask(let question, let prompt, let choices, let replaces, let reason, let wireOutcome):
+                if let replacedID = replaces {
+                    resolvedPartialQuestions.insert(replacedID)
+                    partialIndexByQuestion.removeValue(forKey: replacedID)
+                    if let oldIndex = askIndexByQuestion[replacedID], var oldAsk = projected[oldIndex].ask {
+                        oldAsk.outcome = .replaced(
+                            replacement: question,
+                            reason: reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        )
+                        oldAsk.open = false
+                        projected[oldIndex].ask = oldAsk
+                    }
+                }
+                let outcome = convertOutcome(wireOutcome)
+                let isOpen: Bool = if outcome != nil {
+                    false
+                } else if supportsQuestionLifecycle {
+                    true
+                } else {
+                    openQuestionIDs.contains(question)
+                }
+                let card = DemoFeedAsk(
+                    question: InteractionID(host: hostID, local: question),
+                    choices: choices ?? [],
+                    open: isOpen,
+                    outcome: outcome,
+                    isPartial: false
+                )
+                askIndexByQuestion[question] = projected.count
+                partialIndexByQuestion.removeValue(forKey: question)
+                projected.append(DemoFeedEvent(
+                    id: FeedID(host: hostID, local: entry.id),
+                    sender: resolvedAsker(question, explicit: entry.from),
+                    recipient: nil,
+                    kind: "ASK",
+                    text: prompt,
+                    time: time,
+                    ask: card
+                ))
+
+            case .answer(let question, let value, let note):
+                let cleanNote = normalizedNote(note)
+                let formatted = DemoFeedAskOutcome.formatAnswerText(choice: value, note: cleanNote)
+                guard entry.from == "human" else {
+                    let signalText = formatted.isEmpty ? "respond" : "respond: \(formatted)"
+                    projected.append(DemoFeedEvent(
+                        id: FeedID(host: hostID, local: entry.id),
+                        sender: defaultSender,
+                        recipient: defaultTarget.map { SlotID(host: hostID, local: mission + "-" + $0) },
+                        kind: "SIGNAL",
+                        text: signalText,
+                        time: time,
+                        ask: nil
+                    ))
+                    continue
+                }
+                let answerOutcome = DemoFeedAskOutcome.answered(choice: value, note: cleanNote)
+                if let askIndex = askIndexByQuestion[question], var ask = projected[askIndex].ask {
+                    ask.outcome = answerOutcome
+                    ask.open = false
+                    projected[askIndex].ask = ask
+                } else {
+                    partialIndexByQuestion.removeValue(forKey: question)
+                    resolvedPartialQuestions.insert(question)
+                    let target = resolvedAsker(question) ?? defaultTarget
+                    projected.append(DemoFeedEvent(
+                        id: FeedID(host: hostID, local: entry.id),
+                        sender: "you",
+                        recipient: target.map { SlotID(host: hostID, local: mission + "-" + $0) },
+                        kind: "ANSWER",
+                        text: formatted,
+                        time: time,
+                        ask: nil
+                    ))
+                }
+
+            case .questionUpdate(let question, let status, let reason, let asker, let prompt):
+                switch status.effective {
+                case .unknown:
+                    continue
+                case .dismissed:
+                    guard entry.from == "human" else {
+                        projected.append(DemoFeedEvent(
+                            id: FeedID(host: hostID, local: entry.id),
+                            sender: defaultSender,
+                            recipient: defaultTarget.map { SlotID(host: hostID, local: mission + "-" + $0) },
+                            kind: "SIGNAL",
+                            text: "dismiss_question",
+                            time: time,
+                            ask: nil
+                        ))
+                        continue
+                    }
+                    if let askIndex = askIndexByQuestion[question], var ask = projected[askIndex].ask {
+                        ask.outcome = .dismissed
+                        ask.open = false
+                        projected[askIndex].ask = ask
+                    } else {
+                        partialIndexByQuestion[question] = projected.count
+                        resolvedPartialQuestions.insert(question)
+                        hasPartialRows = true
+                        let card = DemoFeedAsk(
+                            question: InteractionID(host: hostID, local: question),
+                            choices: [],
+                            open: false,
+                            outcome: .dismissed,
+                            isPartial: true
+                        )
+                        projected.append(DemoFeedEvent(
+                            id: FeedID(host: hostID, local: entry.id),
+                            sender: resolvedAsker(question, explicit: asker),
+                            recipient: nil,
+                            kind: "ASK",
+                            text: prompt ?? "",
+                            time: time,
+                            ask: card
+                        ))
+                    }
+                case .reopened:
+                    guard entry.from == "human" else {
+                        projected.append(DemoFeedEvent(
+                            id: FeedID(host: hostID, local: entry.id),
+                            sender: defaultSender,
+                            recipient: defaultTarget.map { SlotID(host: hostID, local: mission + "-" + $0) },
+                            kind: "SIGNAL",
+                            text: "reopen_question",
+                            time: time,
+                            ask: nil
+                        ))
+                        continue
+                    }
+                    if let askIndex = askIndexByQuestion[question], var ask = projected[askIndex].ask {
+                        ask.outcome = nil
+                        ask.open = supportsQuestionLifecycle ? true : openQuestionIDs.contains(question)
+                        projected[askIndex].ask = ask
+                    } else {
+                        partialIndexByQuestion.removeValue(forKey: question)
+                        resolvedPartialQuestions.remove(question)
+                    }
+                case .withdrawn:
+                    let cleanReason = reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let nextOutcome = DemoFeedAskOutcome.withdrawn(reason: cleanReason)
+                    if let askIndex = askIndexByQuestion[question], var ask = projected[askIndex].ask {
+                        ask.outcome = nextOutcome
+                        ask.open = false
+                        projected[askIndex].ask = ask
+                    } else {
+                        partialIndexByQuestion[question] = projected.count
+                        resolvedPartialQuestions.insert(question)
+                        hasPartialRows = true
+                        let card = DemoFeedAsk(
+                            question: InteractionID(host: hostID, local: question),
+                            choices: [],
+                            open: false,
+                            outcome: nextOutcome,
+                            isPartial: true
+                        )
+                        projected.append(DemoFeedEvent(
+                            id: FeedID(host: hostID, local: entry.id),
+                            sender: resolvedAsker(question, explicit: asker),
+                            recipient: nil,
+                            kind: "ASK",
+                            text: prompt ?? "",
+                            time: time,
+                            ask: card
+                        ))
+                    }
+                }
+            }
         }
-        return projected
+
+        if hasPartialRows {
+            var kept: [DemoFeedEvent] = []
+            kept.reserveCapacity(projected.count)
+            for (index, event) in projected.enumerated() {
+                if let ask = event.ask, ask.isPartial {
+                    let qid = ask.question.local
+                    guard askIndexByQuestion[qid] == nil, partialIndexByQuestion[qid] == index else { continue }
+                }
+                kept.append(event)
+            }
+            projected = kept
+        }
+
+        var askEventIDs: [String: FeedID] = [:]
+        var representedOrResolved = resolvedPartialQuestions
+        var loadedPending: [PendingMissionQuestion] = []
+        for event in projected {
+            guard let ask = event.ask else { continue }
+            let qid = ask.question.local
+            representedOrResolved.insert(qid)
+            if !ask.isPartial {
+                askEventIDs[qid] = event.id
+            }
+            if ask.open {
+                loadedPending.append(PendingMissionQuestion(
+                    question: ask.question,
+                    missionID: missionID,
+                    feedEventID: event.id,
+                    sender: event.sender,
+                    prompt: event.text,
+                    choices: ask.choices,
+                    time: event.time.isEmpty ? nil : event.time
+                ))
+            }
+        }
+
+        let loadedIndexByID = Dictionary(uniqueKeysWithValues: loadedPending.enumerated().map { ($0.element.id.local, $0.offset) })
+        var orderedPending: [PendingMissionQuestion] = []
+        orderedPending.reserveCapacity(loadedPending.count + overviewAsks.count)
+        var emittedLoaded: Set<String> = []
+        var emittedOverview: Set<String> = []
+        var loadedCursor = 0
+
+        func flushLoaded(through targetIndex: Int) {
+            while loadedCursor <= targetIndex, loadedCursor < loadedPending.count {
+                let item = loadedPending[loadedCursor]
+                loadedCursor += 1
+                if emittedLoaded.insert(item.id.local).inserted {
+                    orderedPending.append(item)
+                }
+            }
+        }
+
+        if missionExists {
+            for ask in overviewAsks {
+                let qid = ask.question
+                if let anchorIndex = loadedIndexByID[qid] {
+                    flushLoaded(through: anchorIndex)
+                } else if representedOrResolved.contains(qid) {
+                    continue
+                } else if emittedOverview.insert(qid).inserted {
+                    orderedPending.append(PendingMissionQuestion(
+                        question: InteractionID(host: hostID, local: qid),
+                        missionID: missionID,
+                        feedEventID: nil,
+                        sender: resolvedAsker(qid, explicit: ask.from),
+                        prompt: ask.prompt,
+                        choices: ask.choices ?? [],
+                        time: nil
+                    ))
+                }
+            }
+        }
+        flushLoaded(through: loadedPending.count - 1)
+
+        return ProjectedFeedResult(
+            events: projected,
+            pendingQuestions: orderedPending,
+            askEventIDs: askEventIDs
+        )
     }
-    private func projectEntry(
+    private func projectSimpleEntry(
         _ entry: Companion.FeedEntry,
         mission: String,
         hostID: HostID,
-        answers: [String: String],
-        askSenders: [String: String],
-        openQuestions: Set<String>,
-        missionExists: Bool,
-        rememberedAskers: [String: String]
+        allowLegacyMissionGoal: Bool
     ) -> DemoFeedEvent {
-        func resolvedAsker(_ question: String) -> String? {
-            guard missionExists else { return nil }
-            if let from = askSenders[question], !Self.ignoredAskSenders.contains(from) {
-                return from
-            }
-            return rememberedAskers[question]
-        }
         let text: String, kind: String?
         var sender: String? = Hosts.feedSender(entry.from)
         var target = Hosts.feedTarget(entry.to.first)
-        var card: DemoFeedAsk?
         switch entry.content {
         case .message(let value):
             text = value; kind = nil
-        case .answer(let question, let value):
-            text = value; kind = "ANSWER"; sender = "you"
-            target = resolvedAsker(question) ?? target
-        case .ask(let question, let prompt, let choices):
-            text = prompt; kind = "ASK"; target = nil
-            let answerText = answers[question]
-            card = DemoFeedAsk(
-                question: InteractionID(host: hostID, local: question),
-                choices: choices ?? [],
-                open: answerText == nil && openQuestions.contains(question),
-                answer: answerText
-            )
-            sender = resolvedAsker(question)
         case .signal(let signal, let payload):
-            let mapped = Hosts.feedSignal(signal: signal, payload: payload, defaultSender: sender, defaultTarget: target)
+            let mapped = Hosts.feedSignal(
+                signal: signal,
+                payload: payload,
+                defaultSender: sender,
+                defaultTarget: target,
+                allowLegacyMissionGoal: allowLegacyMissionGoal
+            )
             text = mapped.text; kind = mapped.kind; sender = mapped.sender; target = mapped.target
         case .unknown:
             text = "This entry needs a newer Runner."; kind = nil
+        case .ask, .answer, .questionUpdate:
+            text = ""; kind = nil
         }
         return DemoFeedEvent(
             id: FeedID(host: hostID, local: entry.id),
@@ -1041,11 +1434,12 @@ final class HostStore {
             kind: kind,
             text: text,
             time: Hosts.feedTime(entry.ts),
-            ask: card
+            ask: nil
         )
     }
     func unfollow(_ mission: String) {
         following.remove(mission)
+        liveFeedMissions.remove(mission)
         guard state == .connected else { return }
         let token = currentRecoveryToken
         Task { [weak self] in
@@ -1054,9 +1448,11 @@ final class HostStore {
         }
     }
     func answer(mission: String, question: String, text: String) async -> Bool {
-        guard answering.insert(question).inserted else { return false }
+        guard !isMutatingQuestion(question) else { return false }
+        answering.insert(question)
         defer { answering.remove(question) }
         let token = epoch, generation = connectionGeneration
+        let recovery = currentRecoveryToken
         do {
             _ = try await connection.request { .answer(.init(id: $0, mission: mission, question: question, text: text)) }
             guard token == epoch, generation == connectionGeneration, !Task.isCancelled else { return false }
@@ -1065,7 +1461,67 @@ final class HostStore {
         } catch {
             guard token == epoch, generation == connectionGeneration, !Task.isCancelled else { return false }
             missionErrors[mission] = (error as? ServiceFailure)?.message ?? error.localizedDescription
+            if error is ServiceFailure {
+                await refreshAfterQuestionConflict(mission, token: recovery)
+            }
             return false
+        }
+    }
+    func dismissQuestion(mission: String, question: String) async -> Bool {
+        guard state == .connected, features.contains("dismissQuestion"),
+              !missionStopped(mission), !actingOnMission.contains(mission), !archivingMissions.contains(mission),
+              !isMutatingQuestion(question) else { return false }
+        dismissing.insert(question)
+        defer { dismissing.remove(question) }
+        let token = epoch, generation = connectionGeneration
+        let recovery = currentRecoveryToken
+        do {
+            _ = try await connection.request { .dismissQuestion(.init(id: $0, mission: mission, question: question)) }
+            guard token == epoch, generation == connectionGeneration, !Task.isCancelled else { return false }
+            missionErrors[mission] = nil
+            return true
+        } catch {
+            guard token == epoch, generation == connectionGeneration, !Task.isCancelled else { return false }
+            missionErrors[mission] = (error as? ServiceFailure)?.message ?? error.localizedDescription
+            if error is ServiceFailure {
+                await refreshAfterQuestionConflict(mission, token: recovery)
+            }
+            return false
+        }
+    }
+    func reopenQuestion(mission: String, question: String) async -> Bool {
+        guard state == .connected, features.contains("reopenQuestion"),
+              !missionStopped(mission), !actingOnMission.contains(mission), !archivingMissions.contains(mission),
+              !isMutatingQuestion(question) else { return false }
+        reopening.insert(question)
+        defer { reopening.remove(question) }
+        let token = epoch, generation = connectionGeneration
+        let recovery = currentRecoveryToken
+        do {
+            _ = try await connection.request { .reopenQuestion(.init(id: $0, mission: mission, question: question)) }
+            guard token == epoch, generation == connectionGeneration, !Task.isCancelled else { return false }
+            missionErrors[mission] = nil
+            return true
+        } catch {
+            guard token == epoch, generation == connectionGeneration, !Task.isCancelled else { return false }
+            missionErrors[mission] = (error as? ServiceFailure)?.message ?? error.localizedDescription
+            if error is ServiceFailure {
+                await refreshAfterQuestionConflict(mission, token: recovery)
+            }
+            return false
+        }
+    }
+    private func refreshAfterQuestionConflict(_ mission: String, token: RecoveryToken) async {
+        guard state == .connected, isCurrentRecovery(token) else { return }
+        let preFetchIDs = feedEntryIDs[mission] ?? []
+        if let overview = try? await connection.request({ .overview(.init(id: $0)) }).decode(Companion.Overview.self),
+           isCurrentRecovery(token) {
+            applyOverview(overview)
+        }
+        guard state == .connected, isCurrentRecovery(token), following.contains(mission) else { return }
+        if let page = try? await connection.request({ .feed(.init(id: $0, mission: mission, before: nil, limit: 100)) }).decode(Companion.FeedPage.self),
+           isCurrentRecovery(token), following.contains(mission) {
+            applyFreshFeedHead(mission, page: page, preFetchIDs: preFetchIDs)
         }
     }
     func post(mission: String, text: String, to: [String]) async -> Bool {

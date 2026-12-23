@@ -543,6 +543,33 @@ struct StatusGlyph: View {
     }
 }
 
+struct PendingAskCountPill: View {
+    let count: Int
+    @UIScaledMetric(relativeTo: .caption2) private var iconSize: CGFloat = 11
+
+    var body: some View {
+        let tint = Palette.warning
+        let labelTint = Palette.activeTheme.isLight ? Palette.warningInk : Palette.warning
+        let strokeOpacity = Palette.activeTheme.isLight ? 0.48 : 0.6
+        let fillOpacity = Palette.activeTheme.isLight ? 0.12 : 0.14
+        HStack(spacing: 3) {
+            TemplateIcon(name: "StatusHand", size: iconSize, color: tint)
+                .accessibilityHidden(true)
+            Text("\(count)")
+                .uiFont(.badge, weight: .bold)
+                .monospacedDigit()
+                .foregroundStyle(labelTint)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(tint.opacity(fillOpacity), in: Capsule())
+        .overlay(Capsule().strokeBorder(tint.opacity(strokeOpacity), lineWidth: 1))
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(count) pending \(count == 1 ? "question" : "questions")")
+    }
+}
+
 struct SessionTransitionPill: View {
     let title: String
     var accessibilityLabel: String? = nil

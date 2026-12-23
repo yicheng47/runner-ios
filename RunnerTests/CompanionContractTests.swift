@@ -411,4 +411,112 @@ struct CompanionContractTests {
         #expect(Companion.ClientMessage.markViewed(request).requestName == "markViewed")
         #expect(try CompanionFixtures.json(Companion.ClientMessage.markViewed(request)) == (try CompanionFixtures.value("mark_viewed")))
     }
+
+    @Test func feedGoalAnswerNoteQuestionLifecycleAndRequestsMatchWireContract() throws {
+        let decoder = JSONDecoder()
+
+        // FeedPage.goal is omitted when nil and round-trips when present.
+        let pageWithoutGoal = try decoder.decode(Companion.FeedPage.self, from: Data(#"{"entries":[],"before":null}"#.utf8))
+        #expect(pageWithoutGoal.goal == nil)
+        #expect(try CompanionFixtures.json(pageWithoutGoal) == .object(["entries": .array([]), "before": .null]))
+
+        let pageWithGoal = try decoder.decode(Companion.FeedPage.self, from: Data(#"{"goal":"Ship #10 cleanly.","entries":[],"before":"c1"}"#.utf8))
+        #expect(pageWithGoal.goal == "Ship #10 cleanly.")
+        #expect(try CompanionFixtures.json(pageWithGoal) == .object(["goal": .string("Ship #10 cleanly."), "entries": .array([]), "before": .string("c1")]))
+
+        // FeedContent.Answer.note is omitted when nil and round-trips when present.
+        let answerNoNote = try decoder.decode(Companion.FeedEntry.self, from: Data(#"{"id":"a1","ts":"2026-12-23T01:00:00Z","from":"human","to":[],"kind":"answer","question":"q1","text":"Yes"}"#.utf8))
+        #expect(answerNoNote.content == .answer(question: "q1", text: "Yes", note: nil))
+        #expect(try CompanionFixtures.json(answerNoNote) == .object([
+            "id": .string("a1"), "ts": .string("2026-12-23T01:00:00Z"), "from": .string("human"), "to": .array([]),
+            "kind": .string("answer"), "question": .string("q1"), "text": .string("Yes")
+        ]))
+
+        let answerWithNote = try decoder.decode(Companion.FeedEntry.self, from: Data(#"{"id":"a2","ts":"2026-12-23T01:01:00Z","from":"human","to":[],"kind":"answer","question":"q1","text":"Yes","note":"Only on Friday"}"#.utf8))
+        #expect(answerWithNote.content == .answer(question: "q1", text: "Yes", note: "Only on Friday"))
+        #expect(try CompanionFixtures.json(answerWithNote) == .object([
+            "id": .string("a2"), "ts": .string("2026-12-23T01:01:00Z"), "from": .string("human"), "to": .array([]),
+            "kind": .string("answer"), "question": .string("q1"), "text": .string("Yes"), "note": .string("Only on Friday")
+        ]))
+
+        // FeedContent.Ask optional replaces/reason/outcome are omitted when nil while choices stays nullable.
+        let bareAsk = try decoder.decode(Companion.FeedEntry.self, from: Data(#"{"id":"k0","ts":"2026-12-23T01:02:00Z","from":"qa","to":[],"kind":"ask","question":"q0","prompt":"Free?","choices":null}"#.utf8))
+        #expect(bareAsk.content == .ask(question: "q0", prompt: "Free?", choices: nil, replaces: nil, reason: nil, outcome: nil))
+        #expect(try CompanionFixtures.json(bareAsk) == .object([
+            "id": .string("k0"), "ts": .string("2026-12-23T01:02:00Z"), "from": .string("qa"), "to": .array([]),
+            "kind": .string("ask"), "question": .string("q0"), "prompt": .string("Free?"), "choices": .null
+        ]))
+
+        // QuestionOutcome variants + .unknown forward-compatibility fallback.
+        let outcomeCases: [(String, Companion.QuestionOutcome)] = [
+            (#"{"kind":"answered","choice":"Approve"}"#, .answered(choice: "Approve", note: nil)),
+            (#"{"kind":"answered","choice":"Approve","note":"After QA"}"#, .answered(choice: "Approve", note: "After QA")),
+            (#"{"kind":"dismissed"}"#, .dismissed),
+            (#"{"kind":"withdrawn","reason":"No longer blocked"}"#, .withdrawn(reason: "No longer blocked")),
+            (#"{"kind":"replaced","replacement":"q2","reason":"Narrowed scope"}"#, .replaced(replacement: "q2", reason: "Narrowed scope")),
+            (#"{"kind":"expired","at":"2026-12-23T02:00:00Z"}"#, .unknown(.object(["kind": .string("expired"), "at": .string("2026-12-23T02:00:00Z")])))
+        ]
+        for (raw, expected) in outcomeCases {
+            let decoded = try decoder.decode(Companion.QuestionOutcome.self, from: Data(raw.utf8))
+            #expect(decoded == expected)
+            let expectedJSON = try decoder.decode(JSONValue.self, from: Data(raw.utf8))
+            #expect(try CompanionFixtures.json(decoded) == expectedJSON)
+        }
+
+        let replacingAsk = try decoder.decode(Companion.FeedEntry.self, from: Data(#"{"id":"k2","ts":"2026-12-23T01:03:00Z","from":"qa","to":[],"kind":"ask","question":"q2","prompt":"Updated?","choices":["A","B"],"replaces":"q1","reason":"Narrowed","outcome":{"kind":"answered","choice":"A","note":"Ship"}}"#.utf8))
+        #expect(replacingAsk.content == .ask(
+            question: "q2",
+            prompt: "Updated?",
+            choices: ["A", "B"],
+            replaces: "q1",
+            reason: "Narrowed",
+            outcome: .answered(choice: "A", note: "Ship")
+        ))
+        #expect(try CompanionFixtures.json(replacingAsk) == .object([
+            "id": .string("k2"), "ts": .string("2026-12-23T01:03:00Z"), "from": .string("qa"), "to": .array([]),
+            "kind": .string("ask"), "question": .string("q2"), "prompt": .string("Updated?"),
+            "choices": .array([.string("A"), .string("B")]), "replaces": .string("q1"), "reason": .string("Narrowed"),
+            "outcome": .object(["kind": .string("answered"), "choice": .string("A"), "note": .string("Ship")])
+        ]))
+
+        // FeedContent.QuestionUpdate known statuses + unknown status fallback.
+        let dismissedUpdate = try decoder.decode(Companion.FeedEntry.self, from: Data(#"{"id":"u1","ts":"2026-12-23T01:04:00Z","from":"human","to":[],"kind":"questionUpdate","question":"q1","status":"dismissed","asker":"qa","prompt":"Install?"}"#.utf8))
+        #expect(dismissedUpdate.content == .questionUpdate(question: "q1", status: WireValue(.dismissed), reason: nil, asker: "qa", prompt: "Install?"))
+        #expect(try CompanionFixtures.json(dismissedUpdate) == .object([
+            "id": .string("u1"), "ts": .string("2026-12-23T01:04:00Z"), "from": .string("human"), "to": .array([]),
+            "kind": .string("questionUpdate"), "question": .string("q1"), "status": .string("dismissed"),
+            "asker": .string("qa"), "prompt": .string("Install?")
+        ]))
+
+        let withdrawnUpdate = try decoder.decode(Companion.FeedEntry.self, from: Data(#"{"id":"u2","ts":"2026-12-23T01:05:00Z","from":"qa","to":[],"kind":"questionUpdate","question":"q1","status":"withdrawn","reason":"Cached"}"#.utf8))
+        #expect(withdrawnUpdate.content == .questionUpdate(question: "q1", status: WireValue(.withdrawn), reason: "Cached", asker: nil, prompt: nil))
+        #expect(try CompanionFixtures.json(withdrawnUpdate) == .object([
+            "id": .string("u2"), "ts": .string("2026-12-23T01:05:00Z"), "from": .string("qa"), "to": .array([]),
+            "kind": .string("questionUpdate"), "question": .string("q1"), "status": .string("withdrawn"), "reason": .string("Cached")
+        ]))
+
+        let futureUpdate = try decoder.decode(Companion.FeedEntry.self, from: Data(#"{"id":"u3","ts":"2026-12-23T01:06:00Z","from":"human","to":[],"kind":"questionUpdate","question":"q1","status":"snoozed"}"#.utf8))
+        if case .questionUpdate(let q, let status, let reason, let asker, let prompt) = futureUpdate.content {
+            #expect(q == "q1" && status.rawValue == "snoozed" && status.effective == .unknown)
+            #expect(reason == nil && asker == nil && prompt == nil)
+        } else {
+            Issue.record("Expected questionUpdate for unknown status")
+        }
+        #expect(try CompanionFixtures.json(futureUpdate) == .object([
+            "id": .string("u3"), "ts": .string("2026-12-23T01:06:00Z"), "from": .string("human"), "to": .array([]),
+            "kind": .string("questionUpdate"), "question": .string("q1"), "status": .string("snoozed")
+        ]))
+
+        // dismissQuestion & reopenQuestion client requests.
+        let dismissReq = Companion.ClientMessage.dismissQuestion(.init(id: 71, mission: "m1", question: "q1"))
+        let reopenReq = Companion.ClientMessage.reopenQuestion(.init(id: 72, mission: "m1", question: "q1"))
+        #expect(dismissReq.requestName == "dismissQuestion")
+        #expect(reopenReq.requestName == "reopenQuestion")
+        let dismissJSON = try CompanionFixtures.json(dismissReq)
+        let reopenJSON = try CompanionFixtures.json(reopenReq)
+        #expect(dismissJSON == .object(["type": .string("dismissQuestion"), "id": .integer(71), "mission": .string("m1"), "question": .string("q1")]))
+        #expect(reopenJSON == .object(["type": .string("reopenQuestion"), "id": .integer(72), "mission": .string("m1"), "question": .string("q1")]))
+        #expect(try dismissJSON.decode(Companion.ClientMessage.self) == dismissReq)
+        #expect(try reopenJSON.decode(Companion.ClientMessage.self) == reopenReq)
+    }
 }

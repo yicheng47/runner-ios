@@ -2886,7 +2886,7 @@ extension Companion.ClientMessage {
     var requestName: String {
         switch self {
         case .hello: "hello"; case .overview: "overview"; case .feed: "feed"; case .follow: "follow"; case .unfollow: "unfollow"
-        case .answer: "answer"; case .post: "post"; case .attach: "attach"; case .input: "input"; case .takeControl: "takeControl"; case .viewport: "viewport"; case .detach: "detach"
+        case .answer: "answer"; case .dismissQuestion: "dismissQuestion"; case .reopenQuestion: "reopenQuestion"; case .post: "post"; case .attach: "attach"; case .input: "input"; case .takeControl: "takeControl"; case .viewport: "viewport"; case .detach: "detach"
         case .stopMission: "stopMission"; case .resumeMission: "resumeMission"; case .linkMission: "linkMission"; case .unlinkMission: "unlinkMission"
         case .close: "close"; case .stop: "stop"; case .markViewed: "markViewed"; case .resume: "resume"; case .restart: "restart"; case .fork: "fork"
         case .rename: "rename"; case .archive: "archive"; case .pin: "pin"

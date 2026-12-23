@@ -1029,10 +1029,11 @@ struct HostRecoveryTests {
         #expect(await conn.requests.filter { $0.tag == "unfollow(562)" }.isEmpty, "stale unfollow from previous epoch must not hit restarted connection")
     }
 
-    @Test func staleOlderFeedLoopDoesNotIssueExtraPageAcrossReconnect() async throws {
-        var overview = MockData.overview(for: mac)
-        // Mission 562 has an open ask "release-question" that is NOT in page 1, so loadFeed pages back with olderFeed.
+    @Test func staleOlderFeedDoesNotOverwriteFreshCursorAcrossReconnect() async throws {
+        let overview = MockData.overview(for: mac)
+        // Mission 562 has an open ask "release-question" that is NOT in page 1; loadFeed stays at 1 page without auto-paging.
         let page1 = try feedPage(mission: "562", entries: [("e2", "Latest message", "message")], before: "e2")
+        let staleOlderPage = try feedPage(mission: "562", entries: [("e1", "Stale earlier message", "message")], before: "stale-cursor")
         let features = ["overview", "attach", "follow", "feed", "terminalResume"]
         let conn = RecoveryTestConnection(overview: overview, feeds: ["562": page1], features: features)
         let host = makeHost(connection: conn)
@@ -1041,50 +1042,92 @@ struct HostRecoveryTests {
         host.start()
         try await waitUntil { host.overview != nil }
 
-        // First loadFeed fetches page 1 (before: nil), then calls olderFeed (before: "e2") which we hold!
-        await conn.holdNext("feed", count: 0)
+        // Initial loadFeed fetches only page 1 and does not auto-issue olderFeed for the off-page ask.
         await conn.clearRecordedRequests()
-        // Hold the 2nd feed request (olderFeed) by holding all feed after page 1 returns.
+        await host.loadFeed("562")
+        #expect(host.feedBefore["562"] == "e2")
+        #expect(await conn.requests.filter { $0.tag == "feed(562,before:e2)" }.isEmpty)
+
+        // Start an explicit olderFeed(before: e2) and hold it in flight.
         await conn.holdNext("feed", count: 1)
-        let oldLoad = Task { await host.loadFeed("562") }
-        try await waitUntil { await conn.heldIDs(named: "feed").count == 1 }
-        let page1ID = try #require(await conn.heldIDs(named: "feed").first)
-        await conn.holdNext("feed", count: 1)
-        try await conn.resolveHeld(id: page1ID, result: try CompanionFixtures.json(page1))
+        let oldOlder = Task { await host.olderFeed("562") }
         try await waitUntil { await conn.heldIDs(matching: { $0 == "feed(562,before:e2)" }).count == 1 }
         let oldOlderID = try #require(await conn.heldIDs(matching: { $0 == "feed(562,before:e2)" }).first)
 
-        // While old olderFeed is suspended, reconnect with a NEW cursor ("e10") so feedBefore["562"] != "e2"!
+        // While explicit olderFeed is suspended, reconnect with a fresh page 1 whose cursor is "e10".
         let newPage = try feedPage(mission: "562", entries: [("e10", "Fresh message", "message")], before: "e10")
         await conn.setFeed(newPage, for: "562")
         await conn.setPreserveHeldAcrossStop(true)
         await conn.send(.state(.reconnecting))
         await conn.clearRecordedRequests()
-        // Hold new connection's olderFeed(before: e10) so feedBefore["562"] is "e10" when old olderFeed resolves!
-        await conn.holdNext("feed", count: 1)
         await conn.send(.state(.connected))
-        try await waitUntil { await conn.heldIDs(matching: { $0 == "feed(562,before:nil)" }).count == 1 }
-        let newPage1ID = try #require(await conn.heldIDs(matching: { $0 == "feed(562,before:nil)" }).first)
-        await conn.holdNext("feed", count: 1)
-        try await conn.resolveHeld(id: newPage1ID, result: try CompanionFixtures.json(newPage))
-        try await waitUntil { await conn.heldIDs(matching: { $0 == "feed(562,before:e10)" }).count == 1 }
-        #expect(host.feedBefore["562"] == "e10")
+        try await waitUntil { host.feedBefore["562"] == "e10" }
+        #expect(await conn.requests.filter { $0.tag == "feed(562,before:e10)" }.isEmpty)
 
-        let feedCountBeforeLate = await conn.requests.filter { $0.tag == "feed(562,before:e10)" }.count
-        #expect(feedCountBeforeLate == 1)
-
-        // Resolve the stale olderFeed from the previous generation: oldLoad must exit immediately and NOT issue a second olderFeed(before: e10)!
-        try await conn.resolveHeld(id: oldOlderID, result: try CompanionFixtures.json(page1))
-        await oldLoad.value
+        // Resolving the stale olderFeed from the previous recovery generation must be ignored completely.
+        try await conn.resolveHeld(id: oldOlderID, result: try CompanionFixtures.json(staleOlderPage))
+        await oldOlder.value
         try await Task.sleep(for: .milliseconds(35))
 
-        #expect(await conn.requests.filter { $0.tag == "feed(562,before:e10)" }.count == 1, "stale loadFeed while-loop must not invoke olderFeed on new connection")
+        #expect(host.feedBefore["562"] == "e10", "stale olderFeed must not overwrite fresh feedBefore cursor across reconnect")
+        #expect(host.feeds["562"]?.contains(where: { $0.id == "e1" }) == false, "stale olderFeed must not merge entries across reconnect")
+    }
 
-        // Clean up the new connection's held olderFeed (provide the ask so loop ends cleanly).
-        let finalOlderID = try #require(await conn.heldIDs(matching: { $0 == "feed(562,before:e10)" }).first)
-        let resolvedAskPage = try feedPage(mission: "562", entries: [("e1", "release-question", "ask")], before: nil)
-        try await conn.resolveHeld(id: finalOlderID, result: try CompanionFixtures.json(resolvedAskPage))
-        overview.missions[0].asks = []
+    @Test func newestFirstHeadAdoptsCursorOverCachedTailAndRetainsOlderPrefix() async throws {
+        var overview = MockData.overview(for: mac)
+        overview.missions[0].asks = [.init(question: "q-old", from: "lead", prompt: "Earlier ask?", choices: ["Yes", "No"])]
+
+        func raw(_ object: [String: JSONValue]) throws -> Companion.FeedEntry {
+            try JSONValue.object(object).decode(Companion.FeedEntry.self)
+        }
+        let e105 = try raw(["id": .string("e105"), "ts": .string("2026-12-23T02:05:00Z"), "from": .string("coder"), "to": .array([]), "kind": .string("message"), "text": .string("Newest 105")])
+        let e104 = try raw(["id": .string("e104"), "ts": .string("2026-12-23T02:04:00Z"), "from": .string("coder"), "to": .array([]), "kind": .string("message"), "text": .string("Msg 104")])
+        let e006 = try raw(["id": .string("e006"), "ts": .string("2026-12-23T01:06:00Z"), "from": .string("coder"), "to": .array([]), "kind": .string("message"), "text": .string("Head oldest 006")])
+        let e001 = try raw(["id": .string("e001"), "ts": .string("2026-12-23T01:01:00Z"), "from": .string("lead"), "to": .array([]), "kind": .string("ask"), "question": .string("q-old"), "prompt": .string("Earlier ask?"), "choices": .array([.string("Yes"), .string("No")])])
+        let e000 = try raw(["id": .string("e000"), "ts": .string("2026-12-23T01:00:00Z"), "from": .string("system"), "to": .array([]), "kind": .string("signal"), "signal": .string("mission_start"), "payload": .object(["title": .string("Start")])])
+        let e106 = try raw(["id": .string("e106"), "ts": .string("2026-12-23T02:06:00Z"), "from": .string("coder"), "to": .array([]), "kind": .string("message"), "text": .string("After reconnect 106")])
+
+        // Desktop wire order is newest-first ([e105, e104, e006], before: "e006").
+        let newestFirstHead = Companion.FeedPage(entries: [e105, e104, e006], before: "e006")
+        let features = ["overview", "follow", "feed", "answer", "dismissQuestion", "reopenQuestion"]
+        let conn = RecoveryTestConnection(overview: overview, feeds: ["562": newestFirstHead], features: features)
+        let host = makeHost(connection: conn)
+        defer { Task { await host.stop() } }
+
+        host.start()
+        try await waitUntil { host.overview != nil }
+
+        // 1. Follow succeeds and live e105 arrives, but the first head load fails — leaving cached [e105] with no cursor.
+        await conn.holdNext("feed", count: 1)
+        let interruptedLoad = Task { await host.loadFeed("562") }
+        try await waitUntil { await conn.heldIDs(named: "feed").count == 1 }
+        let failedFeedID = try #require(await conn.heldIDs(named: "feed").first)
+        await conn.sendMessage(.feedAppended(.init(mission: "562", entries: [e105])))
+        await conn.failHeld(id: failedFeedID, error: ServiceFailure(code: "failed", message: "interrupted"))
+        await interruptedLoad.value
+        #expect(host.feeds["562"]?.map(\.id) == ["e105"])
+        #expect(host.feedBefore["562"] == nil)
+
+        // 2. Re-enter with real newest-first head [e105, e104, e006], before="e006":
+        // overlap keeps e105 and MUST adopt before="e006" so Load older reaches e001.
+        await host.loadFeed("562")
+        #expect(host.feeds["562"]?.map(\.id) == ["e006", "e104", "e105"])
+        #expect(host.feedBefore["562"] == "e006")
+        #expect(host.feedProjection(for: "562").hasEarlier)
+        #expect(host.pendingQuestions(for: "562").first?.isOffPage == true)
+
+        // 3. Explicit olderFeed pages in e001 + e000 and transitions q-old on-page.
+        await conn.setFeed(.init(entries: [e001, e000], before: nil), for: "562")
+        await host.olderFeed("562")
+        #expect(host.feeds["562"]?.map(\.id) == ["e000", "e001", "e006", "e104", "e105"])
+        #expect(host.feedBefore["562"] == nil)
+        #expect(host.pendingQuestions(for: "562").first?.feedEventID?.local == "e001")
+
+        // 4. Subsequent overlapping newest-first head [e106, e105, e104] with before="e104" retains the already-paged older prefix (feedBefore stays nil).
+        await conn.setFeed(.init(entries: [e106, e105, e104], before: "e104"), for: "562")
+        await host.loadFeed("562")
+        #expect(host.feeds["562"]?.map(\.id) == ["e000", "e001", "e006", "e104", "e105", "e106"])
+        #expect(host.feedBefore["562"] == nil)
     }
 
     @Test func pairingSecondComputerRetiresWithoutRunningRecoveryWhileOpenComputerStaysConnected() async throws {

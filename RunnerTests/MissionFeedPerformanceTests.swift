@@ -555,12 +555,13 @@ struct MissionFeedPerformanceTests {
         hosts.path.append(.mission(missionID))
         let navDeadline = ContinuousClock.now + .seconds(10)
         while ContinuousClock.now < navDeadline {
+            let expectedRows = host.feedProjection(for: "562").events.count + (host.feedBefore["562"] != nil ? 1 : 0)
             if let nav = SwipeBackDelegate.shared.navigation,
                nav.viewControllers.count == 2,
                nav.transitionCoordinator == nil,
                host.feeds["562"]?.count == expectedInitialCount,
                let tv = findFeedTableView(in: window),
-               tv.numberOfRows(inSection: 0) >= expectedInitialCount {
+               tv.numberOfRows(inSection: 0) >= expectedRows {
                 break
             }
             try await Task.sleep(for: .milliseconds(25))
@@ -695,7 +696,8 @@ struct MissionFeedPerformanceTests {
             let memAfterStore = MemorySnapshot.current()
 
             let projection = host2.feedProjection(for: "562")
-            try #require(projection.events.count == size)
+            let baseProjectedCount = projection.events.count
+            try #require(baseProjectedCount > 0 && baseProjectedCount <= size)
             let memAfterProjection = MemorySnapshot.current()
 
             var dataTotalWall: [Double] = []
@@ -728,7 +730,7 @@ struct MissionFeedPerformanceTests {
                     await cSeq.deliverFeedAppended(mission: "562", entries: [livePool[b]])
                 }
                 let dtSeq = durationMs(ContinuousClock.now - t0)
-                try #require(hSeq.feedProjection(for: "562").events.count == size + burstCount)
+                try #require(hSeq.feeds["562"]?.count == size + burstCount)
                 cleanSeq()
 
                 let cBat = try FeedBenchmarkConnection(overview: overview, initialPage: initialPage, olderPages: [olderCursor: olderPage])
@@ -740,7 +742,7 @@ struct MissionFeedPerformanceTests {
                 let t1 = ContinuousClock.now
                 await cBat.deliverFeedAppended(mission: "562", entries: batchSlice)
                 let dtBat = durationMs(ContinuousClock.now - t1)
-                try #require(hBat.feedProjection(for: "562").events.count == size + burstCount)
+                try #require(hBat.feeds["562"]?.count == size + burstCount)
                 cleanBat()
 
                 if rep >= cfg.storeBurstWarmups {
@@ -759,11 +761,12 @@ struct MissionFeedPerformanceTests {
                 await hOld.loadFeed("562")
                 if size > 100 { await cOld.deliverFeedAppended(mission: "562", entries: Array(baseEntries.dropFirst(100))) }
                 let pOld = hOld.feedProjection(for: "562")
-                try #require(pOld.events.count == size)
+                try #require(pOld.events.count == baseProjectedCount)
 
                 await hOld.olderFeed("562")
                 let tDone = ContinuousClock.now
-                try #require(pOld.events.count == size + olderPageSize)
+                try #require(hOld.feeds["562"]?.count == size + olderPageSize)
+                try #require(pOld.events.count > baseProjectedCount)
                 let reqRet = try #require(cOld.lastFeedRequestReturnInstant)
                 if rep >= cfg.storeOlderWarmups {
                     olderDataTotalMs.append(durationMs(tDone - reqRet))
@@ -803,13 +806,14 @@ struct MissionFeedPerformanceTests {
                 expectedInitialCount: size
             )
             defer { teardownWindow() }
+            let projection = host.feedProjection(for: "562")
             let hasEarlierRow = host.feedBefore["562"] != nil ? 1 : 0
-            try #require(tableView.numberOfRows(inSection: 0) == size + hasEarlierRow)
+            try #require(tableView.numberOfRows(inSection: 0) == projection.events.count + hasEarlierRow)
             let memHostedReady = MemorySnapshot.current()
 
             // 2a. Hosted 1-entry live append while SCROLLED UP (no scroll animation).
             // Anchor on a mid/upper row centered in the viewport so adjacent rows above it are already realized and self-sized before timing.
-            let scrolledUpAnchorRow = max(hasEarlierRow + 5, (size / 2) + hasEarlierRow)
+            let scrolledUpAnchorRow = max(hasEarlierRow + 5, (projection.events.count / 2) + hasEarlierRow)
             let scrolledUpAnchorPath = IndexPath(row: scrolledUpAnchorRow, section: 0)
             for _ in 0..<2 {
                 tableView.scrollToRow(at: scrolledUpAnchorPath, at: .middle, animated: false)
@@ -829,16 +833,16 @@ struct MissionFeedPerformanceTests {
             var uiUpUICPU: [Double] = []
             var uiUpRunLoopCount = 0
             var poolCursor = 0
-            var expectedCount = size
+            var expectedRawCount = size
             for rep in 0 ..< (cfg.uiSingleWarmups + cfg.uiSingleReps) {
                 let nextEntry = livePool[poolCursor]; poolCursor += 1
-                expectedCount += 1
-                let expectedRows = expectedCount + hasEarlierRow
+                expectedRawCount += 1
                 let anchorScreenYBefore = tableView.rectForRow(at: scrolledUpAnchorPath).minY - tableView.contentOffset.y
 
                 let t0 = ContinuousClock.now
                 let cpu0 = currentMainThreadCPUMs()
                 let applied = await conn.deliverFeedAppended(mission: "562", entries: [nextEntry])
+                let expectedRows = projection.events.count + hasEarlierRow
                 let flush = try flushHostedUI(window: window) {
                     tableView.numberOfRows(inSection: 0) == expectedRows
                 }
@@ -876,7 +880,7 @@ struct MissionFeedPerformanceTests {
 
             // 2b. Hosted 1-entry live append while PINNED AT BOTTOM (follow).
             // Scroll cleanly to bottom first (untimed).
-            let bottomRow = IndexPath(row: expectedCount + hasEarlierRow - 1, section: 0)
+            let bottomRow = IndexPath(row: projection.events.count + hasEarlierRow - 1, section: 0)
             tableView.scrollToRow(at: bottomRow, at: .bottom, animated: false)
             tableView.layoutIfNeeded()
             let maxYBottom = max(-tableView.adjustedContentInset.top, tableView.contentSize.height + tableView.adjustedContentInset.bottom - tableView.bounds.height)
@@ -894,13 +898,13 @@ struct MissionFeedPerformanceTests {
             var uiBotSettleCPU: [Double] = []
             for rep in 0 ..< (cfg.uiSingleWarmups + cfg.uiSingleReps) {
                 let nextEntry = livePool[poolCursor]; poolCursor += 1
-                expectedCount += 1
-                let expectedRows = expectedCount + hasEarlierRow
-                let newLastIndexPath = IndexPath(row: expectedRows - 1, section: 0)
+                expectedRawCount += 1
 
                 let t0 = ContinuousClock.now
                 let cpu0 = currentMainThreadCPUMs()
                 let applied = await conn.deliverFeedAppended(mission: "562", entries: [nextEntry])
+                let expectedRows = projection.events.count + hasEarlierRow
+                let newLastIndexPath = IndexPath(row: expectedRows - 1, section: 0)
                 _ = try flushHostedUI(window: window) {
                     tableView.numberOfRows(inSection: 0) == expectedRows
                 }
@@ -980,13 +984,13 @@ struct MissionFeedPerformanceTests {
                 var seqDataSum = 0.0
                 for _ in 0 ..< burstCount {
                     let e = livePool[poolCursor]; poolCursor += 1
-                    expectedCount += 1
+                    expectedRawCount += 1
                     let td0 = ContinuousClock.now
                     let applied = await conn.deliverFeedAppended(mission: "562", entries: [e])
                     seqDataSum += durationMs(applied.instant - td0)
                 }
                 _ = try flushHostedUI(window: window) {
-                    tableView.numberOfRows(inSection: 0) == expectedCount + hasEarlierRow
+                    tableView.numberOfRows(inSection: 0) == projection.events.count + hasEarlierRow
                 }
                 let seqTotalWall = durationMs(ContinuousClock.now - tSeq0)
                 let seqTotalCPU = max(0, currentMainThreadCPUMs() - cpuSeq0)
@@ -1002,12 +1006,12 @@ struct MissionFeedPerformanceTests {
                 var pfDataSum = 0.0
                 for _ in 0 ..< burstCount {
                     let e = livePool[poolCursor]; poolCursor += 1
-                    expectedCount += 1
+                    expectedRawCount += 1
                     let td0 = ContinuousClock.now
                     let applied = await conn.deliverFeedAppended(mission: "562", entries: [e])
                     pfDataSum += durationMs(applied.instant - td0)
                     _ = try flushHostedUI(window: window) {
-                        tableView.numberOfRows(inSection: 0) == expectedCount + hasEarlierRow
+                        tableView.numberOfRows(inSection: 0) == projection.events.count + hasEarlierRow
                     }
                 }
                 let pfTotalWall = durationMs(ContinuousClock.now - tPF0)
@@ -1021,12 +1025,12 @@ struct MissionFeedPerformanceTests {
                 // 1x20 batched (single push with 20 entries, single UI commit)
                 let batch = Array(livePool[poolCursor ..< (poolCursor + burstCount)])
                 poolCursor += burstCount
-                expectedCount += burstCount
+                expectedRawCount += burstCount
                 let tb0 = ContinuousClock.now
                 let cpuBat0 = currentMainThreadCPUMs()
                 let batApplied = await conn.deliverFeedAppended(mission: "562", entries: batch)
                 _ = try flushHostedUI(window: window) {
-                    tableView.numberOfRows(inSection: 0) == expectedCount + hasEarlierRow
+                    tableView.numberOfRows(inSection: 0) == projection.events.count + hasEarlierRow
                 }
                 let batEnd = ContinuousClock.now
                 let batCPU = max(0, currentMainThreadCPUMs() - cpuBat0)
@@ -1062,7 +1066,7 @@ struct MissionFeedPerformanceTests {
             }
             window.layoutIfNeeded()
             try #require(conn.didUnfollow("562"), "Leaving mission did not emit .unfollow before afterUnfollow sample")
-            try #require(host.feeds["562"]?.count == expectedCount)
+            try #require(host.feeds["562"]?.count == expectedRawCount)
             let memAfterUnfollow = MemorySnapshot.current()
             print(String(
                 format: "[N=%d] mem_hosted_stage physMiB: hostedReady=%.2f afterBursts=%.2f afterUnfollow=%.2f | rssMiB: hostedReady=%.2f afterUnfollow=%.2f",
@@ -1095,6 +1099,8 @@ struct MissionFeedPerformanceTests {
                     expectedInitialCount: size
                 )
 
+                let projection = host.feedProjection(for: "562")
+                let projectedBefore = projection.events.count
                 // Scroll to visual top so row 1 (first loaded entry beneath Load earlier) is anchored.
                 tableView.setContentOffset(CGPoint(x: 0, y: -tableView.adjustedContentInset.top), animated: false)
                 tableView.delegate?.scrollViewDidScroll?(tableView)
@@ -1107,12 +1113,13 @@ struct MissionFeedPerformanceTests {
                 let tDataDone = ContinuousClock.now
                 let reqRet = try #require(conn.lastFeedRequestReturnInstant)
                 let dataMs = durationMs(tDataDone - reqRet)
-                // After olderFeed with before == nil, the Load earlier row disappears, so total rows = size + olderPageSize.
-                let expectedRowsAfter = size + olderPageSize
+                // After olderFeed with before == nil, the Load earlier row disappears, so total rows = projected count.
+                let expectedRowsAfter = projection.events.count
+                let prependedRows = expectedRowsAfter - projectedBefore
                 let flush = try flushHostedUI(window: window) {
                     tableView.numberOfRows(inSection: 0) == expectedRowsAfter
                 }
-                let anchorAfter = tableView.rectForRow(at: IndexPath(row: olderPageSize, section: 0)).minY - tableView.contentOffset.y
+                let anchorAfter = tableView.rectForRow(at: IndexPath(row: prependedRows, section: 0)).minY - tableView.contentOffset.y
                 try #require(abs(anchorAfter - anchorBefore) < 8, "Older-page prepend anchor drifted: before=\(anchorBefore) after=\(anchorAfter)")
 
                 if rep >= cfg.uiOlderWarmups {
@@ -1313,23 +1320,27 @@ struct MissionFeedFastPathTests {
         #expect(projection.fullRebuildVersion == fullBeforeLive)
 
         await connection.update { $0.missions[0].asks = [.init(question: "q-cross-open", from: "lead", prompt: "Open cross-page ask?", choices: ["Ship", "Wait"])] }
+        #expect(projection.pendingQuestions.map(\.id.local) == ["q-cross-open"])
+        #expect(projection.pendingQuestions.first?.isOffPage == true)
         await host.olderFeed("562")
-        #expect(projection.events.count == 161)
+        // e140 folds into e040 once e040 loads, suppressing the duplicate standalone answer row (161 raw -> 160 projected).
+        #expect(host.feeds["562"]?.count == 161)
+        #expect(projection.events.count == 160)
         #expect(host.feedBefore["562"] == nil)
 
-        // Cross-page historical ask (e040) and its page-1 answer (e140) are now paired!
+        // Cross-page historical ask (e040) and its page-1 answer (e140) are now folded into one Answered row.
         let histAsk = try #require(projection.events.first { $0.id.local == "e040" })
         #expect(histAsk.sender == "reviewer" && histAsk.ask?.open == false && histAsk.ask?.answer == "Keep")
-        let answerAfterPage = try #require(projection.events.first { $0.id.local == "e140" })
-        #expect(answerAfterPage.sender == "you" && answerAfterPage.recipient?.local == "562-reviewer")
+        #expect(projection.events.first { $0.id.local == "e140" } == nil)
 
-        // Open cross-page ask (e050) is open and present in openAsks + openAskIDs.
+        // Open cross-page ask (e050) is open and present in openAsks + openAskIDs + pendingQuestions.
         let openAsk = try #require(projection.events.first { $0.id.local == "e050" })
         #expect(openAsk.ask?.open == true && openAsk.sender == "lead")
         #expect(projection.openAskIDs == [openAsk.id])
         #expect(projection.openAsks.map(\.id) == [openAsk.id])
+        #expect(projection.pendingQuestions.first?.feedEventID == openAsk.id)
 
-        // Live strictly-ordered answer closes e050 in place and updates openAsks + recipient.
+        // Live strictly-ordered answer folds into e050 in place without emitting a duplicate answer row.
         let fullBeforeAnswer = projection.fullRebuildVersion
         await connection.push(.feedAppended(.init(mission: "562", entries: [
             try makeEntry("e161", kind: "answer", text: "Ship", from: "human", question: "q-cross-open", ts: "2026-11-11T08:01:00Z")
@@ -1337,8 +1348,18 @@ struct MissionFeedFastPathTests {
         #expect(projection.fullRebuildVersion == fullBeforeAnswer + 1)
         let closedAsk = try #require(projection.events.first { $0.id.local == "e050" })
         #expect(closedAsk.ask?.open == false && closedAsk.ask?.answer == "Ship")
-        #expect(projection.openAsks.isEmpty && projection.openAskIDs.isEmpty)
-        #expect(projection.events.last?.sender == "you" && projection.events.last?.recipient?.local == "562-lead")
+        #expect(projection.openAsks.isEmpty && projection.openAskIDs.isEmpty && projection.pendingQuestions.isEmpty)
+        #expect(projection.events.first { $0.id.local == "e161" } == nil)
+
+        // Live questionUpdate also disables the tail-append fast path.
+        let fullBeforeUpdate = projection.fullRebuildVersion
+        await connection.push(.feedAppended(.init(mission: "562", entries: [
+            try JSONValue.object([
+                "id": .string("e162"), "ts": .string("2026-11-11T08:02:00Z"), "from": .string("human"), "to": .array([]),
+                "kind": .string("questionUpdate"), "question": .string("q-cross-open"), "status": .string("dismissed")
+            ]).decode(Companion.FeedEntry.self)
+        ])))
+        #expect(projection.fullRebuildVersion == fullBeforeUpdate + 1)
     }
 
     @Test func seedForInPlaceRepairPreservesEntryIDsAndForgetClearsState() async throws {

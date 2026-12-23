@@ -92,6 +92,7 @@ extension Companion {
     enum ControlMode: String, WireFallback { case take, ifFree; static let fallback = Self.ifFree }
     enum ClosedReason: String, WireFallback { case exited, stopped, archived, unknown; static let fallback = Self.unknown }
     enum ClosingReason: String, WireFallback { case paused, routeDisabled, unknown; static let fallback = Self.unknown }
+    enum QuestionUpdateStatus: String, WireFallback { case dismissed, reopened, withdrawn, unknown; static let fallback = Self.unknown }
     enum RolePermissionMode: String, WireFallback { case `default`, acceptEdits, auto, bypass; static let fallback = Self.default }
     enum ErrorCode: String, WireFallback {
         case unsupportedVersion, badRequest, unknownRequest, notFound, notRunning, failed

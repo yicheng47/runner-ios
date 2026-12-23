@@ -1451,7 +1451,7 @@ struct ScopeSummary: Equatable {
         let phase = mission.phase?.effective
         if phase == .failed || roster.contains(where: { hasOpenError($0.session) }) { return .error }
         if !stopped {
-            if !mission.asks.isEmpty { return .answer }
+            if !pendingQuestions(for: mission.id).isEmpty { return .answer }
             if let waiting = roster.first(where: { !sessionStopped($0.id) && $0.session.status.effective == .needsYou }) {
                 return needsYouGlyph(for: waiting.session.reason?.effective)
             }

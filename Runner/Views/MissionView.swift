@@ -84,7 +84,7 @@ struct MissionView: View {
         .onChange(of: store.canAct(on: id.host) && !host.actingOnMission.contains(id.local) && !host.archivingMissions.contains(id.local)) { _, enabled in
             if !enabled { menu = nil }
         }
-        .onChange(of: store.openQuestion(for: id)?.id) { _, _ in composer.answer = "" }
+        .onChange(of: composer.freeQuestion(in: store, mission: id)?.id) { _, _ in composer.answer = "" }
         .onChange(of: mission.slots.map(\.id)) { _, slots in
             if let selectedSlot, !slots.contains(selectedSlot) { self.selectedSlot = nil }
             if let recipient = composer.recipient, !slots.contains(recipient) { composer.recipient = nil }
@@ -116,8 +116,21 @@ struct MissionView: View {
                         Text(mission.title).uiFont(.callout, weight: .semibold).foregroundStyle(dimmed ? Palette.secondary : Palette.text).lineLimit(1).truncationMode(.tail)
                     }
                     Image(systemName: "chevron.down").uiScaledFont(11, weight: .semibold).foregroundStyle(Palette.secondary)
-                    if !archiving, state.otherNeedsYou { Circle().fill(Palette.warning).frame(width: 7, height: 7) }
-                    if !archiving, let glyph = state.glyph { StatusGlyph(kind: glyph, size: .large, label: glyph.rollupAccessibilityLabel) }
+                    if !archiving {
+                        if state.glyph == .error {
+                            StatusGlyph(kind: .error, size: .large, label: StatusGlyphKind.error.rollupAccessibilityLabel)
+                            if state.pendingAskCount >= 2 {
+                                PendingAskCountPill(count: state.pendingAskCount)
+                            }
+                        } else if state.pendingAskCount >= 2 {
+                            PendingAskCountPill(count: state.pendingAskCount)
+                        } else if state.pendingAskCount == 1 {
+                            StatusGlyph(kind: .approval, size: .large, label: "1 pending question")
+                        } else {
+                            if state.otherNeedsYou { Circle().fill(Palette.warning).frame(width: 7, height: 7) }
+                            if let glyph = state.glyph { StatusGlyph(kind: glyph, size: .large, label: glyph.rollupAccessibilityLabel) }
+                        }
+                    }
                 }
             }.buttonStyle(.plain).frame(maxWidth: .infinity).accessibilityLabel("Views, \(mission.title), \(state.viewName)")
                 .accessibilityValue(archiving ? "Archiving" : state.accessibilityState + (state.otherNeedsYou ? ", another view needs you" : "")).accessibilityIdentifier("mission.views")
@@ -151,7 +164,7 @@ struct MissionView: View {
         }
     }
     static func viewItemTrailing(for row: MissionViewRow, selectedSlot: SlotID?) -> GlassMenuItem.Trailing {
-        .mission(row.header.glyph, selected: selectedSlot == row.slot?.id)
+        .mission(row.header.glyph, pendingAsks: row.slot == nil ? row.header.pendingAskCount : 0, selected: selectedSlot == row.slot?.id)
     }
     private func viewsPage(_ mission: DemoMission, _ host: HostStore) -> GlassMenuPage {
         let rows = store.missionViewRows(id)
@@ -244,7 +257,7 @@ struct MissionView: View {
     }
 
     private func feed(_ mission: DemoMission, _ host: HostStore) -> some View {
-        let activeFeatures = host.state == .connected && !host.features.isEmpty ? host.features : host.lastFeatures
+        let activeFeatures = host.activeFeatures
         let slotHandles = Dictionary(mission.slots.map { ($0.id, $0.handle) }, uniquingKeysWith: { first, _ in first })
         return MissionFeedSection(
             mission: mission,
@@ -258,6 +271,8 @@ struct MissionView: View {
             actingOnMission: host.actingOnMission.contains(id.local),
             supportsAnswer: activeFeatures.contains("answer"),
             supportsPost: activeFeatures.contains("post"),
+            supportsDismiss: host.features.contains("dismissQuestion"),
+            supportsReopen: host.features.contains("reopenQuestion"),
             composer: composer,
             composing: $composing,
             feedGrid: $feedGrid,
@@ -270,7 +285,7 @@ struct MissionView: View {
 
 private struct MissionFeedJumpRequest: Equatable {
     let token: Int
-    let askID: FeedID
+    let targetID: FeedID
 }
 
 private enum MissionFeedStyle {
@@ -282,11 +297,28 @@ private enum MissionFeedStyle {
     @MainActor static func senderColor(_ sender: String?) -> Color {
         if let sender { Palette.hue(avatarSeed(sender)) } else { Palette.secondary }
     }
+    static func previewText(_ prompt: String) -> String {
+        prompt
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+    static func outcomeDetail(sender: String?, reason: String) -> String {
+        let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = sender.map { $0 == "you" ? "you" : "@" + $0 }
+        switch (prefix, trimmed.isEmpty) {
+        case (let name?, false): return "\(name) · \(trimmed)"
+        case (let name?, true): return name
+        case (nil, false): return trimmed
+        case (nil, true): return ""
+        }
+    }
 }
 
 @MainActor @Observable
 private final class MissionFeedScrollState {
     private(set) var visibleAsks: Set<FeedID> = []
+    private(set) var askPositions: [FeedID: MissionAskScrollPosition] = [:]
     private(set) var loadingOlder = false
     @ObservationIgnored var planner: MissionFeedScrollPlanner
 
@@ -294,9 +326,12 @@ private final class MissionFeedScrollState {
         self.planner = MissionFeedScrollPlanner(lastSnapshot: initialSnapshot)
     }
 
-    func setVisibleAsks(_ next: Set<FeedID>) {
-        if visibleAsks != next {
-            visibleAsks = next
+    func setAskVisibility(visible: Set<FeedID>, positions: [FeedID: MissionAskScrollPosition]) {
+        if visibleAsks != visible {
+            visibleAsks = visible
+        }
+        if askPositions != positions {
+            askPositions = positions
         }
     }
 
@@ -308,6 +343,7 @@ private final class MissionFeedScrollState {
 
     func clearOnDisappear() {
         if !visibleAsks.isEmpty { visibleAsks.removeAll() }
+        if !askPositions.isEmpty { askPositions.removeAll() }
         if loadingOlder { loadingOlder = false }
     }
 }
@@ -324,6 +360,8 @@ private struct MissionFeedSection: View {
     let actingOnMission: Bool
     let supportsAnswer: Bool
     let supportsPost: Bool
+    let supportsDismiss: Bool
+    let supportsReopen: Bool
     let composer: MissionComposer
     let composing: FocusState<Bool>.Binding
     @Binding var feedGrid: TerminalGrid?
@@ -334,6 +372,7 @@ private struct MissionFeedSection: View {
     @Environment(\.uiTextSize) private var uiTextSize
     @Environment(\.uiTextSizeCap) private var uiTextSizeCap
     @State private var scrollState: MissionFeedScrollState
+    @State private var pendingBarState = MissionPendingBarState()
     @State private var sendScrollToken = 0
     @State private var jumpRequest: MissionFeedJumpRequest?
     @UIScaledMetric(relativeTo: .body) private var messageAvatarSize: CGFloat = 28
@@ -353,6 +392,8 @@ private struct MissionFeedSection: View {
         actingOnMission: Bool,
         supportsAnswer: Bool,
         supportsPost: Bool,
+        supportsDismiss: Bool,
+        supportsReopen: Bool,
         composer: MissionComposer,
         composing: FocusState<Bool>.Binding,
         feedGrid: Binding<TerminalGrid?>,
@@ -370,6 +411,8 @@ private struct MissionFeedSection: View {
         self.actingOnMission = actingOnMission
         self.supportsAnswer = supportsAnswer
         self.supportsPost = supportsPost
+        self.supportsDismiss = supportsDismiss
+        self.supportsReopen = supportsReopen
         self.composer = composer
         self.composing = composing
         _feedGrid = feedGrid
@@ -378,19 +421,47 @@ private struct MissionFeedSection: View {
         _scrollState = State(initialValue: MissionFeedScrollState(initialSnapshot: MissionFeedSnapshot(events: projection.events)))
     }
 
+    private func triggerJump(to targetID: FeedID) {
+        scrollState.planner.userDidNavigateAwayFromBottom()
+        jumpRequest = MissionFeedJumpRequest(token: (jumpRequest?.token ?? 0) + 1, targetID: targetID)
+    }
+
     var body: some View {
         let _ = projection.events.count
+        let canActOnMission = canAct && !missionStopped && !actingOnMission && !missionArchiving
         VStack(spacing: 0) {
+            MissionPendingQuestionsHeader(
+                missionID: mission.id,
+                pendingQuestions: projection.pendingQuestions,
+                hasEarlier: projection.hasEarlier,
+                loadingOlder: scrollState.loadingOlder,
+                visibleAsks: scrollState.visibleAsks,
+                askPositions: scrollState.askPositions,
+                stopped: missionStopped || missionArchiving,
+                canActOnMission: canActOnMission,
+                supportsAnswer: supportsAnswer,
+                supportsDismiss: supportsDismiss,
+                composerFreeQuestionID: composer.freeQuestion(in: store, mission: mission.id)?.id,
+                host: host,
+                store: store,
+                barState: $pendingBarState,
+                onJump: triggerJump,
+                onLoadOlder: loadEarlier,
+                onFocusComposer: { composing.wrappedValue = true }
+            )
+
             MissionFeedTableViewRepresentable(
+                missionID: mission.id,
                 projection: projection,
                 eventsVersion: projection.version,
                 fullRebuildVersion: projection.fullRebuildVersion,
-                openAskIDs: projection.openAskIDs,
                 hasEarlier: projection.hasEarlier,
                 loadingOlder: scrollState.loadingOlder,
                 slotHandles: slotHandles,
-                canActOnMission: canAct && !missionStopped && !actingOnMission && !missionArchiving,
+                canActOnMission: canActOnMission,
                 supportsAnswer: supportsAnswer,
+                supportsDismiss: supportsDismiss,
+                supportsReopen: supportsReopen,
                 theme: store.preferences.theme,
                 uiTextSize: uiTextSize,
                 uiTextSizeCap: uiTextSizeCap,
@@ -403,7 +474,8 @@ private struct MissionFeedSection: View {
                 askAvatarSize: askAvatarSize,
                 choiceMinHeight: choiceMinHeight,
                 askScrollHeight: askScrollHeight,
-                onLoadEarlier: loadEarlier
+                onLoadEarlier: loadEarlier,
+                onJump: triggerJump
             )
             .allowsHitTesting(!missionArchiving)
             .accessibilityHidden(missionArchiving)
@@ -433,17 +505,6 @@ private struct MissionFeedSection: View {
                 }
             }
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: missionArchiving)
-            .overlay(alignment: .bottom) {
-                MissionAskJumpPillOverlay(
-                    projection: projection,
-                    scrollState: scrollState,
-                    stopped: missionStopped || missionArchiving
-                ) { askID in
-                    scrollState.planner.userDidNavigateAwayFromBottom()
-                    jumpRequest = MissionFeedJumpRequest(token: (jumpRequest?.token ?? 0) + 1, askID: askID)
-                }
-                .padding(.bottom, 12)
-            }
 
             if supportsPost {
                 MissionComposerBar(
@@ -464,6 +525,19 @@ private struct MissionFeedSection: View {
             } else {
                 // Keep the feed bounded above the bottom safe area when no composer is shown.
                 Color.clear.frame(height: 0)
+            }
+        }
+        .onChange(of: projection.pendingQuestions) { _, next in
+            if let loadedFeedID = pendingBarState.reconcile(with: next, visibleAsks: scrollState.visibleAsks) {
+                triggerJump(to: loadedFeedID)
+            }
+        }
+        .onChange(of: scrollState.visibleAsks) { _, nextVisible in
+            _ = pendingBarState.reconcile(with: projection.pendingQuestions, visibleAsks: nextVisible)
+        }
+        .onChange(of: missionStopped || missionArchiving) { _, stopped in
+            if stopped {
+                pendingBarState = MissionPendingBarState()
             }
         }
         .onDisappear {
@@ -503,6 +577,8 @@ private struct MissionLoadEarlierButton: View {
 private struct MissionFeedRowAppearance: Equatable {
     let canActOnMission: Bool
     let supportsAnswer: Bool
+    let supportsDismiss: Bool
+    let supportsReopen: Bool
     let theme: TerminalThemeID
     let uiTextSize: UITextSizePreset
     let uiTextSizeCap: UITextSizePreset?
@@ -527,6 +603,7 @@ private struct MissionFeedRowAppearance: Equatable {
 private final class MissionFeedCell: UITableViewCell {
     static let loadEarlierReuseID = "mission.feed.loadEarlier"
     static let signalReuseID = "mission.feed.signal"
+    static let goalReuseID = "mission.feed.goal"
     static let messageReuseID = "mission.feed.message"
     static let askReuseID = "mission.feed.ask"
 
@@ -606,15 +683,17 @@ private final class MissionFeedTableView: UITableView {
 }
 
 private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
+    let missionID: MissionID
     let projection: MissionFeedProjection
     let eventsVersion: UInt64
     let fullRebuildVersion: UInt64
-    let openAskIDs: [FeedID]
     let hasEarlier: Bool
     let loadingOlder: Bool
     let slotHandles: [SlotID: String]
     let canActOnMission: Bool
     let supportsAnswer: Bool
+    let supportsDismiss: Bool
+    let supportsReopen: Bool
     let theme: TerminalThemeID
     let uiTextSize: UITextSizePreset
     let uiTextSizeCap: UITextSizePreset?
@@ -628,9 +707,10 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
     let choiceMinHeight: CGFloat
     let askScrollHeight: CGFloat
     let onLoadEarlier: () -> Void
+    let onJump: (FeedID) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(host: host, store: store, scrollState: scrollState)
+        Coordinator(missionID: missionID, host: host, store: store, scrollState: scrollState)
     }
 
     func makeUIView(context: Context) -> MissionFeedTableView {
@@ -667,6 +747,7 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
 
         tableView.register(MissionFeedCell.self, forCellReuseIdentifier: MissionFeedCell.loadEarlierReuseID)
         tableView.register(MissionFeedCell.self, forCellReuseIdentifier: MissionFeedCell.signalReuseID)
+        tableView.register(MissionFeedCell.self, forCellReuseIdentifier: MissionFeedCell.goalReuseID)
         tableView.register(MissionFeedCell.self, forCellReuseIdentifier: MissionFeedCell.messageReuseID)
         tableView.register(MissionFeedCell.self, forCellReuseIdentifier: MissionFeedCell.askReuseID)
 
@@ -690,6 +771,8 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
         let appearance = MissionFeedRowAppearance(
             canActOnMission: canActOnMission,
             supportsAnswer: supportsAnswer,
+            supportsDismiss: supportsDismiss,
+            supportsReopen: supportsReopen,
             theme: theme,
             uiTextSize: uiTextSize,
             uiTextSizeCap: uiTextSizeCap,
@@ -704,18 +787,19 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
             projection: projection,
             eventsVersion: eventsVersion,
             fullRebuildVersion: fullRebuildVersion,
-            openAskIDs: openAskIDs,
             hasEarlier: hasEarlier,
             loadingOlder: loadingOlder,
             appearance: appearance,
             sendScrollToken: sendScrollToken,
             jumpRequest: jumpRequest,
-            onLoadEarlier: onLoadEarlier
+            onLoadEarlier: onLoadEarlier,
+            onJump: onJump
         )
     }
 
     @MainActor
     final class Coordinator: NSObject, UITableViewDataSource, UITableViewDelegate {
+        private let missionID: MissionID
         private let host: HostStore
         private let store: Hosts
         private let scrollState: MissionFeedScrollState
@@ -725,9 +809,12 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
         private var eventsByID: [FeedID: DemoFeedEvent] = [:]
         private var loadingOlder = false
         private var onLoadEarlier: () -> Void = {}
+        private var onJump: (FeedID) -> Void = { _ in }
         private var appearance = MissionFeedRowAppearance(
             canActOnMission: false,
             supportsAnswer: false,
+            supportsDismiss: false,
+            supportsReopen: false,
             theme: .runner,
             uiTextSize: .default,
             uiTextSizeCap: nil,
@@ -741,6 +828,7 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
 
         private var measuredHeights: [FeedID: CGFloat] = [:]
         private var estimatedHeights: [FeedID: CGFloat] = [:]
+        private var openAskRows: [(row: Int, id: FeedID)] = []
         private let documents = NSCache<NSString, MissionMarkdown>()
         private var lastMeasuredWidth: CGFloat = 0
 
@@ -753,14 +841,15 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
         private var lastSendScrollToken = 0
         private var lastJumpRequestToken = 0
         private var pendingBottomFollow = false
-        private var pendingAskJump: FeedID?
+        private var pendingJumpTarget: FeedID?
         private var userDragActive = false
         private var isProgrammaticScroll = false
         private var isApplyingDataUpdate = false
         private var isInSwiftUIUpdate = false
         private var pendingVisibleAsksPublish = false
 
-        init(host: HostStore, store: Hosts, scrollState: MissionFeedScrollState) {
+        init(missionID: MissionID, host: HostStore, store: Hosts, scrollState: MissionFeedScrollState) {
+            self.missionID = missionID
             self.host = host
             self.store = store
             self.scrollState = scrollState
@@ -836,26 +925,27 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
             projection: MissionFeedProjection,
             eventsVersion: UInt64,
             fullRebuildVersion: UInt64,
-            openAskIDs: [FeedID],
             hasEarlier: Bool,
             loadingOlder: Bool,
             appearance: MissionFeedRowAppearance,
             sendScrollToken: Int,
             jumpRequest: MissionFeedJumpRequest?,
-            onLoadEarlier: @escaping () -> Void
+            onLoadEarlier: @escaping () -> Void,
+            onJump: @escaping (FeedID) -> Void
         ) {
             let events = projection.events
             isInSwiftUIUpdate = true
             defer { isInSwiftUIUpdate = false }
 
             self.onLoadEarlier = onLoadEarlier
+            self.onJump = onJump
             let oldAppearance = self.appearance
             let oldLoadingOlder = self.loadingOlder
             self.appearance = appearance
             self.loadingOlder = loadingOlder
 
-            if let pendingAskJump, !openAskIDs.contains(pendingAskJump) {
-                self.pendingAskJump = nil
+            if let pendingJumpTarget, !events.contains(where: { $0.id == pendingJumpTarget }) {
+                self.pendingJumpTarget = nil
             }
 
             let typographyChanged = hasLoadedTableData && oldAppearance.typographyDiffers(from: appearance)
@@ -910,8 +1000,12 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
                 let oldItemCount = items.count
                 let addedEvents = events[oldEventCount...]
                 for event in addedEvents {
+                    let row = items.count
                     items.append(.event(event.id))
                     eventsByID[event.id] = event
+                    if event.ask?.open == true {
+                        openAskRows.append((row: row, id: event.id))
+                    }
                 }
                 lastProjection = projection
                 lastEventsVersion = eventsVersion
@@ -931,8 +1025,8 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
                         invalidateLayout: false
                     )
                 }
-                if let askID = pendingAskJump, let askPath = indexPath(for: askID) {
-                    jumpToAskImmediate(at: askPath)
+                if let targetID = pendingJumpTarget, let targetPath = indexPath(for: targetID) {
+                    jumpToTargetImmediate(at: targetPath)
                 } else if needsInitialBottomScroll {
                     needsInitialBottomScroll = false
                     scrollToBottomImmediate()
@@ -945,9 +1039,15 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
                 let newItems = MissionFeedListLayout.items(for: events, hasEarlier: hasEarlier)
                 var newEventsByID: [FeedID: DemoFeedEvent] = [:]
                 newEventsByID.reserveCapacity(events.count)
-                for event in events {
+                var newOpenAskRows: [(row: Int, id: FeedID)] = []
+                let rowOffset = hasEarlier ? 1 : 0
+                for (index, event) in events.enumerated() {
                     newEventsByID[event.id] = event
+                    if event.ask?.open == true {
+                        newOpenAskRows.append((row: index + rowOffset, id: event.id))
+                    }
                 }
+                openAskRows = newOpenAskRows
 
                 var changedEventIDs: Set<FeedID> = []
                 for (id, newEvent) in newEventsByID {
@@ -977,7 +1077,7 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
 
             if sendScrollToken != lastSendScrollToken {
                 lastSendScrollToken = sendScrollToken
-                pendingAskJump = nil
+                pendingJumpTarget = nil
                 scrollState.planner.updateIsNearBottom(true)
                 scrollToBottom(animated: true)
             }
@@ -986,7 +1086,7 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
                 lastJumpRequestToken = jumpRequest.token
                 pendingBottomFollow = false
                 scrollState.planner.userDidNavigateAwayFromBottom()
-                jumpToAsk(jumpRequest.askID)
+                jumpToTarget(jumpRequest.targetID)
             }
 
             scheduleVisibleAsksRefresh()
@@ -1066,8 +1166,8 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
                         invalidateLayout: !changedEventIDs.isEmpty
                     )
                 }
-                if let askID = pendingAskJump, let askPath = indexPath(for: askID) {
-                    jumpToAskImmediate(at: askPath)
+                if let targetID = pendingJumpTarget, let targetPath = indexPath(for: targetID) {
+                    jumpToTargetImmediate(at: targetPath)
                 } else if needsInitialBottomScroll {
                     needsInitialBottomScroll = false
                     scrollToBottomImmediate()
@@ -1095,7 +1195,7 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
             guard !items.isEmpty else {
                 needsInitialBottomScroll = true
                 pendingBottomFollow = false
-                pendingAskJump = nil
+                pendingJumpTarget = nil
                 return
             }
 
@@ -1106,8 +1206,8 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
                 return
             }
 
-            if let askID = pendingAskJump, let askPath = indexPath(for: askID) {
-                jumpToAskImmediate(at: askPath)
+            if let targetID = pendingJumpTarget, let targetPath = indexPath(for: targetID) {
+                jumpToTargetImmediate(at: targetPath)
                 return
             }
 
@@ -1302,30 +1402,30 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
             scheduleVisibleAsksRefresh()
         }
 
-        private func jumpToAsk(_ askID: FeedID) {
-            guard let tableView, let targetPath = indexPath(for: askID) else { return }
+        private func jumpToTarget(_ targetID: FeedID) {
+            guard let tableView, let targetPath = indexPath(for: targetID) else { return }
             guard tableView.window != nil && tableView.bounds.height > 0 else { return }
             if isRowSettledInViewport(at: targetPath) {
-                pendingAskJump = nil
+                pendingJumpTarget = nil
                 scheduleVisibleAsksRefresh()
                 return
             }
             let visibleRows = tableView.indexPathsForVisibleRows ?? []
             let isNearby = visibleRows.contains { abs($0.row - targetPath.row) <= 5 }
             if isNearby {
-                pendingAskJump = askID
+                pendingJumpTarget = targetID
                 performProgrammaticScroll {
                     tableView.scrollToRow(at: targetPath, at: .middle, animated: true)
                 }
             } else {
-                pendingAskJump = nil
-                jumpToAskImmediate(at: targetPath)
+                pendingJumpTarget = nil
+                jumpToTargetImmediate(at: targetPath)
             }
         }
 
-        private func jumpToAskImmediate(at targetPath: IndexPath) {
+        private func jumpToTargetImmediate(at targetPath: IndexPath) {
             guard let tableView, tableView.bounds.height > 0, targetPath.row < items.count else { return }
-            pendingAskJump = nil
+            pendingJumpTarget = nil
             performProgrammaticScroll {
                 UIView.performWithoutAnimation {
                     for _ in 0..<4 {
@@ -1466,24 +1566,42 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
 
         private func publishVisibleAsksNow() {
             guard let tableView else { return }
+            guard !openAskRows.isEmpty else {
+                scrollState.setAskVisibility(visible: [], positions: [:])
+                return
+            }
             let visibleTop = tableView.contentOffset.y + tableView.adjustedContentInset.top
             let visibleBottom = tableView.contentOffset.y + tableView.bounds.height - tableView.adjustedContentInset.bottom
+            let visibleIndexPaths = tableView.indexPathsForVisibleRows ?? []
+            let visibleRowSet = Set(visibleIndexPaths.map(\.row))
+            let firstVisibleRow = visibleIndexPaths.map(\.row).min()
+            let lastVisibleRow = visibleIndexPaths.map(\.row).max()
+
             var visible: Set<FeedID> = []
-            for indexPath in tableView.indexPathsForVisibleRows ?? [] {
-                guard indexPath.row < items.count,
-                      case .event(let id) = items[indexPath.row],
-                      let event = eventsByID[id],
-                      event.ask != nil else { continue }
-                let rect = tableView.rectForRow(at: indexPath)
-                if MissionFeedScrollMetrics.isRowContentVisible(
-                    rowRect: rect,
-                    visibleTop: visibleTop,
-                    visibleBottom: visibleBottom
-                ) {
-                    visible.insert(id)
+            var positions: [FeedID: MissionAskScrollPosition] = [:]
+
+            for (row, id) in openAskRows {
+                if visibleRowSet.contains(row) {
+                    let rect = tableView.rectForRow(at: IndexPath(row: row, section: 0))
+                    if MissionFeedScrollMetrics.isRowContentVisible(
+                        rowRect: rect,
+                        visibleTop: visibleTop,
+                        visibleBottom: visibleBottom
+                    ) {
+                        visible.insert(id)
+                        positions[id] = .visible
+                    } else {
+                        positions[id] = rect.midY < visibleTop ? .above : .below
+                    }
+                } else if let firstVisibleRow, row < firstVisibleRow {
+                    positions[id] = .above
+                } else if let lastVisibleRow, row > lastVisibleRow {
+                    positions[id] = .below
+                } else {
+                    positions[id] = .above
                 }
             }
-            scrollState.setVisibleAsks(visible)
+            scrollState.setAskVisibility(visible: visible, positions: positions)
         }
 
         private func estimatedHeight(for event: DemoFeedEvent) -> CGFloat {
@@ -1564,22 +1682,45 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
                     return
                 }
                 if let ask = event.ask {
-                    let canActOnAsk = ask.open && appearance.canActOnMission
-                    let showChoices = !ask.choices.isEmpty && (!ask.open || appearance.supportsAnswer)
-                    let askRow = MissionFeedAskRow(
+                    let replacementTargetID: FeedID? = if !ask.open, case .replaced(let replacement, _) = ask.outcome {
+                        lastProjection?.eventID(forQuestion: replacement)
+                    } else {
+                        nil
+                    }
+                    let askCellView = MissionFeedAskCellView(
+                        missionID: missionID,
                         event: event,
                         document: markdown(event.text),
                         ask: ask,
-                        canActOnAsk: canActOnAsk,
-                        showChoices: showChoices,
+                        canActOnMission: appearance.canActOnMission,
+                        supportsAnswer: appearance.supportsAnswer,
+                        supportsDismiss: appearance.supportsDismiss,
+                        supportsReopen: appearance.supportsReopen,
+                        replacementTargetID: replacementTargetID,
                         host: host,
                         store: store,
-                        avatarSize: appearance.askAvatarSize,
+                        messageAvatarSize: appearance.messageAvatarSize,
+                        askAvatarSize: appearance.askAvatarSize,
                         choiceMinHeight: appearance.choiceMinHeight,
-                        askScrollHeight: appearance.askScrollHeight
+                        askScrollHeight: appearance.askScrollHeight,
+                        onJumpToReplacement: onJump
                     )
                     cell.contentConfiguration = UIHostingConfiguration {
-                        askRow
+                        askCellView
+                            .padding(.horizontal, MissionFeedListLayout.rowHorizontalPadding)
+                            .padding(.vertical, MissionFeedListLayout.rowVerticalPadding)
+                            .environment(\.uiTextSize, uiTextSize)
+                            .environment(\.uiTextSizeCap, uiTextSizeCap)
+                    }
+                    .margins(.all, 0)
+                } else if event.kind == "GOAL" {
+                    let goalRow = MissionFeedGoalRow(
+                        event: event,
+                        document: markdown(event.text),
+                        avatarSize: appearance.messageAvatarSize
+                    )
+                    cell.contentConfiguration = UIHostingConfiguration {
+                        goalRow
                             .padding(.horizontal, MissionFeedListLayout.rowHorizontalPadding)
                             .padding(.vertical, MissionFeedListLayout.rowVerticalPadding)
                             .environment(\.uiTextSize, uiTextSize)
@@ -1635,6 +1776,8 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
                 if let event = eventsByID[id] {
                     if event.ask != nil {
                         reuseID = MissionFeedCell.askReuseID
+                    } else if event.kind == "GOAL" {
+                        reuseID = MissionFeedCell.goalReuseID
                     } else if event.kind == "SIGNAL" {
                         reuseID = MissionFeedCell.signalReuseID
                     } else {
@@ -1695,7 +1838,7 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
             userDragActive = true
             pendingBottomFollow = false
-            pendingAskJump = nil
+            pendingJumpTarget = nil
             scrollState.planner.cancelPendingFollowAfterSend()
         }
 
@@ -1713,7 +1856,7 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
                 return
             }
 
-            if pendingAskJump != nil && !isUserScrolling {
+            if pendingJumpTarget != nil && !isUserScrolling {
                 return
             }
 
@@ -1742,10 +1885,10 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
                     scrollToBottomImmediate()
                 }
                 scrollState.planner.updateIsNearBottom(true)
-            } else if let askID = pendingAskJump {
-                pendingAskJump = nil
-                if !isUserScrolling, let targetPath = indexPath(for: askID), !isRowSettledInViewport(at: targetPath) {
-                    jumpToAskImmediate(at: targetPath)
+            } else if let targetID = pendingJumpTarget {
+                pendingJumpTarget = nil
+                if !isUserScrolling, let targetPath = indexPath(for: targetID), !isRowSettledInViewport(at: targetPath) {
+                    jumpToTargetImmediate(at: targetPath)
                 }
             }
             scheduleVisibleAsksRefresh()
@@ -1753,46 +1896,384 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
 
         func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
             pendingBottomFollow = false
-            pendingAskJump = nil
+            pendingJumpTarget = nil
             scrollState.planner.updateIsNearBottom(isCurrentlyNearBottom())
             scheduleVisibleAsksRefresh()
         }
     }
 }
 
-private struct MissionAskJumpPillOverlay: View {
-    let projection: MissionFeedProjection
-    let scrollState: MissionFeedScrollState
+private struct MissionPendingQuestionsHeader: View {
+    let missionID: MissionID
+    let pendingQuestions: [PendingMissionQuestion]
+    let hasEarlier: Bool
+    let loadingOlder: Bool
+    let visibleAsks: Set<FeedID>
+    let askPositions: [FeedID: MissionAskScrollPosition]
     let stopped: Bool
+    let canActOnMission: Bool
+    let supportsAnswer: Bool
+    let supportsDismiss: Bool
+    let composerFreeQuestionID: InteractionID?
+    let host: HostStore
+    let store: Hosts
+    @Binding var barState: MissionPendingBarState
     let onJump: (FeedID) -> Void
+    let onLoadOlder: () -> Void
+    let onFocusComposer: () -> Void
+
+    @UIScaledMetric(relativeTo: .body) private var choiceMinHeight: CGFloat = 40
 
     var body: some View {
-        let hidden = stopped ? nil : MissionFeedScrollPlanner.hiddenOpenAsk(in: projection.openAsks, visibleAsks: scrollState.visibleAsks)
-        VStack(spacing: 0) {
-            if let hidden {
-                MissionAskJumpPill(sender: hidden.sender) { onJump(hidden.id) }
-                    .transition(.opacity)
+        let visible = barState.isVisible(
+            pendingQuestions: pendingQuestions,
+            visibleAsks: visibleAsks,
+            stopped: stopped
+        )
+        if visible,
+           let index = barState.currentIndex(in: pendingQuestions, visibleAsks: visibleAsks) {
+            let current = pendingQuestions[index]
+            let isReviewing = barState.isReviewing(current, stopped: stopped)
+            let warningStroke = Palette.warning.opacity(Palette.activeTheme.isLight ? 0.48 : 0.6)
+            let warningFill = Palette.warning.opacity(Palette.activeTheme.isLight ? 0.095 : 0.10)
+
+            VStack(spacing: 0) {
+                Group {
+                    if pendingQuestions.count == 1 && !current.isOffPage {
+                        singleLineBar(for: current, warningStroke: warningStroke)
+                    } else {
+                        twoLineBar(for: current, index: index, total: pendingQuestions.count, isReviewing: isReviewing, warningStroke: warningStroke)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .background(warningFill)
+                .overlay(alignment: .top) { Rectangle().fill(warningStroke).frame(height: 1) }
+                .overlay(alignment: .bottom) { Rectangle().fill(warningStroke).frame(height: 1) }
+                .uiTextCappedAtLarge()
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("mission.pendingBar")
+
+                if isReviewing {
+                    inlineReviewSheet(for: current)
+                }
             }
         }
-        .animation(.easeOut(duration: 0.15), value: hidden?.id)
+    }
+
+    private var warningForeground: Color {
+        Palette.activeTheme.isLight ? Palette.warningInk : Palette.warning
+    }
+
+    private func jumpArrowSymbol(for question: PendingMissionQuestion) -> String {
+        guard let feedID = question.feedEventID else { return "arrow.up" }
+        return askPositions[feedID] == .below ? "arrow.down" : "arrow.up"
+    }
+
+    private func previewLine(for question: PendingMissionQuestion) -> some View {
+        let sender = MissionFeedStyle.senderName(question.sender)
+        let prompt = MissionFeedStyle.previewText(question.prompt)
+        return Text("\(Text(sender).fontWeight(.semibold).foregroundStyle(MissionFeedStyle.senderColor(question.sender))) \(Text(verbatim: prompt).foregroundStyle(Palette.text))")
+            .uiFont(.meta)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func singleLineBar(for question: PendingMissionQuestion, warningStroke: Color) -> some View {
+        let arrow = jumpArrowSymbol(for: question)
+        return HStack(spacing: 8) {
+            TemplateIcon(name: "StatusHand", size: 14, color: Palette.warning)
+                .accessibilityHidden(true)
+            previewLine(for: question)
+            if let feedID = question.feedEventID {
+                jumpButton(arrow: arrow, warningStroke: warningStroke) { onJump(feedID) }
+                    .layoutPriority(2)
+            }
+        }
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func twoLineBar(
+        for question: PendingMissionQuestion,
+        index: Int,
+        total: Int,
+        isReviewing: Bool,
+        warningStroke: Color
+    ) -> some View {
+        let arrow = jumpArrowSymbol(for: question)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    TemplateIcon(name: "StatusHand", size: 14, color: Palette.warning)
+                        .accessibilityHidden(true)
+                    Text("\(total) pending")
+                        .uiFont(.badge, weight: .semibold)
+                        .foregroundStyle(warningForeground)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Palette.panel, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(warningStroke, lineWidth: 1))
+                    if question.isOffPage {
+                        Text("Earlier page")
+                            .uiFont(.badge, weight: .medium)
+                            .foregroundStyle(Palette.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Palette.panel, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(Palette.line, lineWidth: 1))
+                    }
+                }
+                Spacer(minLength: 4)
+                HStack(spacing: 6) {
+                    if total >= 2 {
+                        HStack(spacing: 4) {
+                            Button {
+                                barState.step(by: -1, in: pendingQuestions, visibleAsks: visibleAsks)
+                            } label: {
+                                Image(systemName: "chevron.left")
+                                    .uiScaledFont(11, weight: .semibold, relativeTo: .caption)
+                                    .foregroundStyle(Palette.secondary)
+                                    .frame(minWidth: 18, minHeight: 18)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Previous pending question")
+                            .accessibilityIdentifier("mission.askPrev")
+
+                            Text("\(index + 1)/\(total)")
+                                .uiFont(.badge, weight: .semibold)
+                                .monospacedDigit()
+                                .foregroundStyle(Palette.text)
+                                .fixedSize()
+
+                            Button {
+                                barState.step(by: 1, in: pendingQuestions, visibleAsks: visibleAsks)
+                            } label: {
+                                Image(systemName: "chevron.right")
+                                    .uiScaledFont(11, weight: .semibold, relativeTo: .caption)
+                                    .foregroundStyle(Palette.secondary)
+                                    .frame(minWidth: 18, minHeight: 18)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Next pending question")
+                            .accessibilityIdentifier("mission.askNext")
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
+                        .background(Palette.panel, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Palette.lineStrong, lineWidth: 1))
+                    }
+
+                    if question.isOffPage {
+                        Button {
+                            barState.toggleReview(for: question)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(isReviewing ? "Hide" : "Review")
+                                    .uiFont(.badge, weight: .semibold)
+                                Image(systemName: isReviewing ? "chevron.up" : "chevron.down")
+                                    .uiScaledFont(11, weight: .semibold, relativeTo: .caption)
+                            }
+                            .foregroundStyle(warningForeground)
+                            .fixedSize()
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Palette.panel, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(warningStroke, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(isReviewing ? "Hide earlier question" : "Review earlier question")
+                        .accessibilityIdentifier("mission.askReview")
+                    } else if let feedID = question.feedEventID {
+                        jumpButton(arrow: arrow, warningStroke: warningStroke) { onJump(feedID) }
+                    }
+                }
+            }
+
+            previewLine(for: question)
+        }
+    }
+
+    private func jumpButton(arrow: String, warningStroke: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: arrow)
+                    .uiScaledFont(11, weight: .semibold, relativeTo: .caption)
+                Text("Jump")
+                    .uiFont(.badge, weight: .semibold)
+            }
+            .foregroundStyle(warningForeground)
+            .fixedSize()
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(Palette.panel, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(warningStroke, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Jump to question")
+        .accessibilityHint("Shows the question")
+        .accessibilityIdentifier("mission.askJump")
+    }
+
+    private func inlineReviewSheet(for question: PendingMissionQuestion) -> some View {
+        let enabled = canActOnMission && !host.isMutatingQuestion(question.question.local)
+        let metaText = question.time.map { "→ you · \($0)" } ?? "→ you"
+        let sheetContent = VStack(alignment: .leading, spacing: 10) {
+            MissionMarkdownView(document: MissionMarkdown(question.prompt), isQuestion: true)
+            if !question.choices.isEmpty && supportsAnswer {
+                VStack(spacing: 8) {
+                    ForEach(Array(question.choices.enumerated()), id: \.offset) { index, choice in
+                        let primary = index == 0
+                        Button {
+                            Task { _ = await store.answer(question.question, choice: choice) }
+                        } label: {
+                            Text(choice)
+                                .uiFont(.subbody, weight: primary ? .semibold : .medium)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, minHeight: choiceMinHeight)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .foregroundStyle(primary ? Palette.accentInk : Palette.text)
+                                .background(primary ? Palette.accent : Palette.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(primary ? .clear : Palette.lineStrong, lineWidth: 1))
+                        }
+                        .buttonStyle(MissionChoiceStyle(open: true))
+                        .disabled(!enabled)
+                        .accessibilityIdentifier("mission.askReview.choice.\(index)")
+                    }
+                }
+            } else if question.isFreeText && supportsAnswer {
+                if composerFreeQuestionID == question.id {
+                    Button(action: onFocusComposer) {
+                        Text("Reply in the answer bar below")
+                            .uiFont(.meta, weight: .medium)
+                            .foregroundStyle(warningForeground)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!enabled)
+                } else {
+                    Text("Answer earlier free-text questions first or load older messages to inspect context.")
+                        .uiFont(.meta)
+                        .foregroundStyle(Palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            FeedHeaderLayout(itemSpacing: 6, trailingSpacing: 8, lineSpacing: 6) {
+                Text(MissionFeedStyle.senderName(question.sender))
+                    .uiFont(.meta, weight: .semibold)
+                    .foregroundStyle(MissionFeedStyle.senderColor(question.sender))
+                    .lineLimit(1)
+                Text(metaText)
+                    .uiFont(.badge)
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(1)
+                HStack(spacing: 10) {
+                    if hasEarlier {
+                        Button(action: onLoadOlder) {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.up")
+                                    .uiScaledFont(11, weight: .medium, relativeTo: .caption)
+                                Text("Load older")
+                                    .uiFont(.badge, weight: .medium)
+                            }
+                            .foregroundStyle(Palette.secondary)
+                            .fixedSize()
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(loadingOlder)
+                        .opacity(loadingOlder ? 0.45 : 1)
+                        .accessibilityIdentifier("mission.askReview.loadOlder")
+                    }
+                    if canActOnMission && supportsDismiss {
+                        Button {
+                            Task { _ = await store.dismissQuestion(question.question, in: missionID) }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "xmark")
+                                    .uiScaledFont(11, weight: .semibold, relativeTo: .caption)
+                                Text("Dismiss")
+                                    .uiFont(.badge, weight: .medium)
+                            }
+                            .foregroundStyle(Palette.secondary)
+                            .fixedSize()
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Palette.text.opacity(Palette.activeTheme.isLight ? 0.06 : 0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!enabled)
+                        .opacity(enabled ? 1 : 0.45)
+                        .accessibilityLabel("Dismiss question")
+                        .accessibilityIdentifier("mission.askReview.dismiss")
+                    }
+                }
+            }
+
+            ViewThatFits(in: .vertical) {
+                sheetContent
+                ScrollView {
+                    sheetContent
+                }
+                .frame(maxHeight: 260)
+                .scrollBounceBehavior(.basedOnSize)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.panel)
+        .overlay(alignment: .bottom) { Rectangle().fill(Palette.lineStrong).frame(height: 1) }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("mission.askReviewSheet")
     }
 }
 
-private struct MissionAskJumpPill: View {
-    let sender: String?
-    let action: () -> Void
+private struct MissionFeedGoalRow: View, Equatable {
+    let event: DemoFeedEvent
+    let document: MissionMarkdown
+    let avatarSize: CGFloat
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.event == rhs.event && lhs.avatarSize == rhs.avatarSize
+    }
 
     var body: some View {
-        let label = (sender == nil ? "An agent" : MissionFeedStyle.senderName(sender)) + " is asking you"
-        Button(action: action) {
-            HStack(spacing: 7) {
-                Image(systemName: "hand.raised").uiScaledFont(13, weight: .semibold, relativeTo: .subheadline).foregroundStyle(Palette.warning)
-                Text(label).uiFont(.sender, weight: .semibold).foregroundStyle(Palette.text).lineLimit(1).truncationMode(.tail)
-                Image(systemName: "arrow.down").uiScaledFont(12, weight: .semibold, relativeTo: .caption).foregroundStyle(Palette.secondary)
-            }.padding(.leading, 12).padding(.trailing, 14).padding(.vertical, 6).frame(minHeight: 34)
-                .glass(in: Capsule(), floating: true)
-                .overlay(Capsule().strokeBorder(Palette.warning.opacity(0.6), lineWidth: 1))
-        }.buttonStyle(.plain).uiTextCappedAtLarge().accessibilityLabel(label).accessibilityHint("Shows the question").accessibilityIdentifier("mission.askJump")
+        HStack(alignment: .top, spacing: 10) {
+            PixelAvatar(seed: "human", size: avatarSize)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text("Goal")
+                        .uiFont(.sender, weight: .semibold)
+                        .foregroundStyle(Palette.secondary)
+                    Spacer(minLength: 4)
+                    if !event.time.isEmpty {
+                        Text(event.time)
+                            .uiFont(.badge)
+                            .foregroundStyle(Palette.muted)
+                            .fixedSize()
+                            .layoutPriority(1)
+                    }
+                }
+                MissionMarkdownView(document: document).id(event.id)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("mission.goal")
     }
 }
 
@@ -1885,12 +2366,250 @@ private struct MissionFeedMessageRow: View, Equatable {
     }
 }
 
+private struct MissionFeedAskCellView: View, Equatable {
+    let missionID: MissionID
+    let event: DemoFeedEvent
+    let document: MissionMarkdown
+    let ask: DemoFeedAsk
+    let canActOnMission: Bool
+    let supportsAnswer: Bool
+    let supportsDismiss: Bool
+    let supportsReopen: Bool
+    let replacementTargetID: FeedID?
+    let host: HostStore
+    let store: Hosts
+    let messageAvatarSize: CGFloat
+    let askAvatarSize: CGFloat
+    let choiceMinHeight: CGFloat
+    let askScrollHeight: CGFloat
+    let onJumpToReplacement: (FeedID) -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.missionID == rhs.missionID
+            && lhs.event == rhs.event
+            && lhs.ask == rhs.ask
+            && lhs.canActOnMission == rhs.canActOnMission
+            && lhs.supportsAnswer == rhs.supportsAnswer
+            && lhs.supportsDismiss == rhs.supportsDismiss
+            && lhs.supportsReopen == rhs.supportsReopen
+            && lhs.replacementTargetID == rhs.replacementTargetID
+            && lhs.host === rhs.host
+            && lhs.store === rhs.store
+            && lhs.messageAvatarSize == rhs.messageAvatarSize
+            && lhs.askAvatarSize == rhs.askAvatarSize
+            && lhs.choiceMinHeight == rhs.choiceMinHeight
+            && lhs.askScrollHeight == rhs.askScrollHeight
+    }
+
+    var body: some View {
+        if !ask.open, let outcome = ask.outcome {
+            MissionFeedAskHistoryRow(
+                missionID: missionID,
+                event: event,
+                document: document,
+                ask: ask,
+                outcome: outcome,
+                canActOnMission: canActOnMission,
+                supportsReopen: supportsReopen,
+                replacementTargetID: replacementTargetID,
+                host: host,
+                store: store,
+                avatarSize: messageAvatarSize,
+                onJumpToReplacement: onJumpToReplacement
+            )
+        } else {
+            let canActOnAsk = ask.open && canActOnMission
+            let showChoices = !ask.choices.isEmpty && (!ask.open || supportsAnswer)
+            let showDismiss = ask.open && canActOnMission && supportsDismiss
+            MissionFeedAskRow(
+                missionID: missionID,
+                event: event,
+                document: document,
+                ask: ask,
+                canActOnAsk: canActOnAsk,
+                showChoices: showChoices,
+                showDismiss: showDismiss,
+                host: host,
+                store: store,
+                avatarSize: askAvatarSize,
+                choiceMinHeight: choiceMinHeight,
+                askScrollHeight: askScrollHeight
+            )
+        }
+    }
+}
+
+private struct MissionFeedAskHistoryRow: View, Equatable {
+    let missionID: MissionID
+    let event: DemoFeedEvent
+    let document: MissionMarkdown
+    let ask: DemoFeedAsk
+    let outcome: DemoFeedAskOutcome
+    let canActOnMission: Bool
+    let supportsReopen: Bool
+    let replacementTargetID: FeedID?
+    let host: HostStore
+    let store: Hosts
+    let avatarSize: CGFloat
+    let onJumpToReplacement: (FeedID) -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.missionID == rhs.missionID
+            && lhs.event == rhs.event
+            && lhs.ask == rhs.ask
+            && lhs.outcome == rhs.outcome
+            && lhs.canActOnMission == rhs.canActOnMission
+            && lhs.supportsReopen == rhs.supportsReopen
+            && lhs.replacementTargetID == rhs.replacementTargetID
+            && lhs.host === rhs.host
+            && lhs.store === rhs.store
+            && lhs.avatarSize == rhs.avatarSize
+    }
+
+    private var statusInfo: (symbol: String, label: String, identifier: String) {
+        switch outcome {
+        case .answered:
+            ("arrowshape.turn.up.left", "Answered", "mission.askAnswered")
+        case .dismissed:
+            ("minus.circle", "Dismissed by you", "mission.askDismissed")
+        case .withdrawn:
+            ("arrow.uturn.backward", "Withdrawn", "mission.askWithdrawn")
+        case .replaced:
+            ("arrow.left.arrow.right", "Replaced", "mission.askReplaced")
+        case .unknown:
+            ("questionmark.circle", "Resolved", "mission.askResolved")
+        }
+    }
+
+    var body: some View {
+        let info = statusInfo
+        let senderLabel = Text(MissionFeedStyle.senderName(event.sender))
+            .uiFont(.sender, weight: .semibold)
+            .foregroundStyle(MissionFeedStyle.senderColor(event.sender))
+        let timeLabel = Text(event.time)
+            .uiFont(.badge)
+            .foregroundStyle(Palette.muted)
+        let statusPill = HStack(spacing: 4) {
+            Image(systemName: info.symbol)
+                .uiScaledFont(11, weight: .medium, relativeTo: .caption)
+                .foregroundStyle(Palette.secondary)
+            Text(info.label)
+                .uiFont(.badge, weight: .medium)
+                .foregroundStyle(Palette.text)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(Palette.raised, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(Palette.line, lineWidth: 1))
+
+        HStack(alignment: .top, spacing: 10) {
+            MissionFeedSenderTile(sender: event.sender, size: avatarSize)
+            VStack(alignment: .leading, spacing: 5) {
+                FeedHeaderLayout(itemSpacing: 6, trailingSpacing: 8, lineSpacing: 4) {
+                    senderLabel
+                    statusPill
+                    if !event.time.isEmpty {
+                        timeLabel
+                    }
+                }
+                if !event.text.isEmpty {
+                    MissionMarkdownView(document: document, isQuestion: true).id(event.id)
+                }
+                outcomeView
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(info.identifier)
+    }
+
+    @ViewBuilder private var outcomeView: some View {
+        switch outcome {
+        case .answered(let choice, let note):
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "checkmark")
+                    .uiScaledFont(12, weight: .semibold, relativeTo: .footnote)
+                    .foregroundStyle(Palette.accentText)
+                Text(verbatim: DemoFeedAskOutcome.formatAnswerText(choice: choice, note: note))
+                    .uiFont(.meta, weight: .medium)
+                    .foregroundStyle(Palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        case .dismissed:
+            let askerName = MissionFeedStyle.senderName(event.sender, neutral: "the agent")
+            Text("No reply sent to \(askerName).")
+                .uiFont(.meta)
+                .foregroundStyle(Palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if canActOnMission && supportsReopen {
+                let mutating = host.isMutatingQuestion(ask.question.local)
+                Button {
+                    Task { _ = await store.reopenQuestion(ask.question, in: missionID) }
+                } label: {
+                    secondaryPill(symbol: "arrow.uturn.backward", label: "Reopen")
+                }
+                .buttonStyle(.plain)
+                .disabled(mutating)
+                .opacity(mutating ? 0.45 : 1)
+                .padding(.top, 2)
+                .accessibilityIdentifier("mission.ask.reopen")
+            }
+        case .withdrawn(let reason):
+            let detail = MissionFeedStyle.outcomeDetail(sender: event.sender, reason: reason)
+            if !detail.isEmpty {
+                Text(verbatim: detail)
+                    .uiFont(.meta)
+                    .foregroundStyle(Palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        case .replaced(_, let reason):
+            let detail = MissionFeedStyle.outcomeDetail(sender: event.sender, reason: reason)
+            if !detail.isEmpty {
+                Text(verbatim: detail)
+                    .uiFont(.meta)
+                    .foregroundStyle(Palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let targetID = replacementTargetID {
+                Button {
+                    onJumpToReplacement(targetID)
+                } label: {
+                    secondaryPill(symbol: "arrow.down", label: "View new question")
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 2)
+                .accessibilityIdentifier("mission.ask.viewReplacement")
+            }
+        case .unknown:
+            EmptyView()
+        }
+    }
+
+    private func secondaryPill(symbol: String, label: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: symbol)
+                .uiScaledFont(12, weight: .medium, relativeTo: .footnote)
+                .foregroundStyle(Palette.secondary)
+            Text(label)
+                .uiFont(.meta, weight: .medium)
+                .foregroundStyle(Palette.text)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(Palette.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Palette.lineStrong, lineWidth: 1))
+    }
+}
+
 private struct MissionFeedAskRow: View, Equatable {
+    let missionID: MissionID
     let event: DemoFeedEvent
     let document: MissionMarkdown
     let ask: DemoFeedAsk
     let canActOnAsk: Bool
     let showChoices: Bool
+    let showDismiss: Bool
     let host: HostStore
     let store: Hosts
     let avatarSize: CGFloat
@@ -1898,10 +2617,12 @@ private struct MissionFeedAskRow: View, Equatable {
     let askScrollHeight: CGFloat
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.event == rhs.event
+        lhs.missionID == rhs.missionID
+            && lhs.event == rhs.event
             && lhs.ask == rhs.ask
             && lhs.canActOnAsk == rhs.canActOnAsk
             && lhs.showChoices == rhs.showChoices
+            && lhs.showDismiss == rhs.showDismiss
             && lhs.host === rhs.host
             && lhs.store === rhs.store
             && lhs.avatarSize == rhs.avatarSize
@@ -1910,7 +2631,8 @@ private struct MissionFeedAskRow: View, Equatable {
     }
 
     var body: some View {
-        let enabled = canActOnAsk && !host.answering.contains(ask.question.local)
+        let enabled = canActOnAsk && !host.isMutatingQuestion(ask.question.local)
+        let strokeOpacity = Palette.activeTheme.isLight ? 0.48 : 0.6
         let content = VStack(alignment: .leading, spacing: 12) {
             MissionMarkdownView(document: document, isQuestion: true).id(event.id)
             if showChoices {
@@ -1919,26 +2641,56 @@ private struct MissionFeedAskRow: View, Equatable {
         }.frame(maxWidth: .infinity, alignment: .leading)
         let badge = Text("Needs your input").uiFont(.badge, weight: .semibold).foregroundStyle(Palette.warning)
             .padding(.horizontal, 5).padding(.vertical, 3).background(Palette.warnTint, in: RoundedRectangle(cornerRadius: 4))
-        let senderLabel = Text(MissionFeedStyle.senderName(event.sender))
-            .uiFont(.sender, weight: .semibold)
-            .foregroundStyle(MissionFeedStyle.senderColor(event.sender))
+        let senderCluster = HStack(spacing: 6) {
+            MissionFeedSenderTile(sender: event.sender, size: avatarSize)
+            Text(MissionFeedStyle.senderName(event.sender))
+                .uiFont(.sender, weight: .semibold)
+                .foregroundStyle(MissionFeedStyle.senderColor(event.sender))
+        }
         let timeLabel = Text(event.time).uiFont(.badge).foregroundStyle(Palette.muted)
+        let dismissButton = Button {
+            Task { _ = await store.dismissQuestion(ask.question, in: missionID) }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "xmark")
+                    .uiScaledFont(11, weight: .semibold, relativeTo: .caption)
+                Text("Dismiss")
+                    .uiFont(.badge, weight: .medium)
+            }
+            .foregroundStyle(Palette.secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Palette.text.opacity(Palette.activeTheme.isLight ? 0.06 : 0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.45)
+        .accessibilityLabel("Dismiss question")
+        .accessibilityIdentifier("mission.ask.dismiss")
 
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 6) {
-                MissionFeedSenderTile(sender: event.sender, size: avatarSize)
-                if ask.open {
+            if ask.open {
+                if showDismiss {
+                    FeedHeaderLayout(itemSpacing: 6, trailingSpacing: 8, lineSpacing: 6) {
+                        senderCluster
+                        HStack(spacing: 6) {
+                            badge
+                            if !event.time.isEmpty { timeLabel.fixedSize() }
+                        }
+                        dismissButton
+                    }
+                } else {
                     FeedHeaderLayout(itemSpacing: 6, trailingSpacing: 8, lineSpacing: 4) {
-                        senderLabel
+                        senderCluster
                         badge
                         if !event.time.isEmpty { timeLabel }
                     }
-                } else {
-                    HStack(spacing: 6) {
-                        senderLabel
-                        Spacer(minLength: 4)
-                        if !event.time.isEmpty { timeLabel.fixedSize().layoutPriority(1) }
-                    }
+                }
+            } else {
+                HStack(spacing: 6) {
+                    senderCluster
+                    Spacer(minLength: 4)
+                    if !event.time.isEmpty { timeLabel.fixedSize().layoutPriority(1) }
                 }
             }
             if ask.choices.count > 5 {
@@ -1951,8 +2703,8 @@ private struct MissionFeedAskRow: View, Equatable {
             }
         }
         .padding(14)
-        .background(Palette.warning.opacity(0.1), in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Palette.warning.opacity(0.6), lineWidth: 1))
+        .background(Palette.warning.opacity(0.1), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Palette.warning.opacity(strokeOpacity), lineWidth: 1))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(ask.open ? "mission.ask" : "mission.askAnswered")
     }
@@ -1960,7 +2712,7 @@ private struct MissionFeedAskRow: View, Equatable {
     private var choices: some View {
         VStack(spacing: 8) {
             ForEach(Array(ask.choices.enumerated()), id: \.offset) { index, choice in
-                let chosen = !ask.open && choice == ask.answer
+                let chosen = !ask.open && choice == ask.answerChoice
                 let primary = index == 0 && !chosen
                 Button { Task { _ = await store.answer(ask.question, choice: choice) } } label: {
                     Text(choice).uiFont(.subbody, weight: .semibold).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
