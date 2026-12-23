@@ -26,11 +26,11 @@ struct AppearanceSettingsView: View {
                         PixelAvatar(seed: "coder", size: sampleAvatarSize)
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text("@coder")
+                                Text(verbatim: "@coder")
                                     .uiFont(.sender, weight: .semibold)
                                     .foregroundStyle(Palette.hue("coder"))
                                 Spacer(minLength: 4)
-                                Text("9:41")
+                                Text(verbatim: "9:41")
                                     .uiFont(.badge)
                                     .foregroundStyle(Palette.secondary)
                             }
@@ -74,12 +74,12 @@ struct AppearanceSettingsView: View {
                     }
 
                     HStack(spacing: 12) {
-                        Text("A")
+                        Text(verbatim: "A")
                             .font(.system(size: smallSliderAnchorSize, weight: .medium))
                             .foregroundStyle(Palette.secondary)
                             .accessibilityHidden(true)
                         UITextSizeSlider(selection: $store.appearance.textSize)
-                        Text("A")
+                        Text(verbatim: "A")
                             .font(.system(size: largeSliderAnchorSize, weight: .medium))
                             .foregroundStyle(Palette.text)
                             .accessibilityHidden(true)
@@ -115,7 +115,7 @@ private struct ModePicker: View {
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: symbol(for: intent))
-                            Text(intent.rawValue)
+                            Text(intent.title)
                         }
                         .uiFont(.sender, weight: selected ? .semibold : .medium)
                         .foregroundStyle(selected ? Palette.text : Palette.secondary)
@@ -128,7 +128,7 @@ private struct ModePicker: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(intent.rawValue) mode")
+                    .accessibilityLabel(AppLocale.string("\(intent.title) mode"))
                     .accessibilityAddTraits(selected ? .isSelected : [])
                     .accessibilityIdentifier("settings.appearance.mode.\(intent.rawValue)")
                 }
@@ -158,7 +158,7 @@ private struct ThemeGallery: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
-                Text("\(selection.modeLabel) mode theme")
+                Text(selection.isLight ? "Light mode theme" : "Dark mode theme")
                     .uiFont(.subbody, weight: .semibold)
                     .foregroundStyle(Palette.text)
                 if active {
@@ -234,7 +234,7 @@ struct ThemeCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(theme.title), \(theme.modeLabel) mode")
+        .accessibilityLabel(theme.isLight ? AppLocale.string("\(theme.title), Light mode") : AppLocale.string("\(theme.title), Dark mode"))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("settings.appearance.theme.\(theme.rawValue)")
     }

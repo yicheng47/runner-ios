@@ -34,6 +34,8 @@ final class HostStore {
         var supportsQuestionLifecycle: Bool
         var overviewAsks: [Companion.Ask]
         var rememberedAskers: [String: String]
+        var localeID: String
+        var timeZoneID: String
     }
     @ObservationIgnored private var feedVersions: [String: UInt64] = [:]
     @ObservationIgnored private var feedEntryIDs: [String: Set<String>] = [:]
@@ -614,7 +616,7 @@ final class HostStore {
             } catch let saveError as PairingSaveError {
                 pairingSaveError = saveError
                 pairingSeed = nil
-                self.error = "Couldn’t save the pairing. Try again."
+                self.error = AppLocale.string("Couldn’t save the pairing. Try again.")
                 if pairingEpoch == token {
                     pairingEpoch = nil
                     onPairingFinished?(false, nil, saveError)
@@ -624,7 +626,7 @@ final class HostStore {
                 let saveError = PairingSaveError(rollbackFailed: false)
                 pairingSaveError = saveError
                 pairingSeed = nil
-                self.error = "Couldn’t save the pairing. Try again."
+                self.error = AppLocale.string("Couldn’t save the pairing. Try again.")
                 if pairingEpoch == token {
                     pairingEpoch = nil
                     onPairingFinished?(false, nil, saveError)
@@ -748,7 +750,7 @@ final class HostStore {
             return true
         } catch {
             guard isCurrentRecovery(token), overviewAppliedCount == baselineOverviewCount else { return false }
-            self.error = error.localizedDescription
+            self.error = (error as? ServiceFailure)?.message ?? error.localizedDescription
             return false
         }
     }
@@ -998,7 +1000,9 @@ final class HostStore {
             missionExists: overviewMission != nil,
             supportsQuestionLifecycle: supportsQuestionLifecycle,
             overviewAsks: overviewMission?.asks ?? [],
-            rememberedAskers: _questionAskers[mission] ?? [:]
+            rememberedAskers: _questionAskers[mission] ?? [:],
+            localeID: AppLocale.current.identifier,
+            timeZoneID: AppLocale.currentTimeZone.identifier
         )
     }
     private func refreshAllCachedFeedProjections() {
@@ -1423,7 +1427,7 @@ final class HostStore {
             )
             text = mapped.text; kind = mapped.kind; sender = mapped.sender; target = mapped.target
         case .unknown:
-            text = "This entry needs a newer Runner."; kind = nil
+            text = AppLocale.string("This entry needs a newer Runner."); kind = nil
         case .ask, .answer, .questionUpdate:
             text = ""; kind = nil
         }
@@ -1673,7 +1677,9 @@ final class HostStore {
             if action == .archive { archivingChats.remove(session) }
             guard token == epoch, generation == connectionGeneration, state == .connected else { return nil }
             let message = (error as? ServiceFailure)?.message ?? error.localizedDescription
-            chatErrors[session] = action == .fork && pendingChatPlacements[session] != nil ? "The fork started but could not be placed in Sessions. \(message) Retry places the same fork." : message
+            chatErrors[session] = action == .fork && pendingChatPlacements[session] != nil
+                ? AppLocale.string("The fork started but could not be placed in Sessions. \(message) Retry places the same fork.")
+                : message
         }
         return nil
     }
@@ -1823,7 +1829,7 @@ final class HostStore {
     }
 
     func loadCatalog() async throws -> Companion.Catalog {
-        guard state == .connected, features.contains("catalog") else { throw ServiceFailure(code: "unknownRequest", message: "This computer does not provide a catalog.") }
+        guard state == .connected, features.contains("catalog") else { throw ServiceFailure(code: "unknownRequest", message: AppLocale.string("This computer does not provide a catalog.")) }
         let token = epoch, generation = connectionGeneration
         let catalog = try await connection.request { .catalog(.init(id: $0)) }.decode(Companion.Catalog.self)
         guard token == epoch, generation == connectionGeneration, state == .connected else { throw RouteFailure(state: state) }
@@ -1838,7 +1844,7 @@ final class HostStore {
 
     func loadCrew(_ id: String) async throws -> Companion.CrewDetail {
         guard canReadCrew else {
-            throw ServiceFailure(code: "unknownRequest", message: "This computer cannot read crew details right now.")
+            throw ServiceFailure(code: "unknownRequest", message: AppLocale.string("This computer cannot read crew details right now."))
         }
         let token = epoch, generation = connectionGeneration
         let detail = try await connection.request { .crew(.init(id: $0, crew: id)) }.decode(Companion.CrewDetail.self)
@@ -1848,7 +1854,7 @@ final class HostStore {
 
     func loadRole(_ id: String) async throws -> Companion.RoleDetail {
         guard canReadRole else {
-            throw ServiceFailure(code: "unknownRequest", message: "This computer cannot read role details right now.")
+            throw ServiceFailure(code: "unknownRequest", message: AppLocale.string("This computer cannot read role details right now."))
         }
         let token = epoch, generation = connectionGeneration
         let detail = try await connection.request { .role(.init(id: $0, role: id)) }.decode(Companion.RoleDetail.self)
@@ -1857,7 +1863,7 @@ final class HostStore {
     }
     func loadFolders(path: String? = nil) async throws -> Companion.FolderPage {
         guard state == .connected, features.contains("folders") else {
-            throw ServiceFailure(code: "unknownRequest", message: "This computer cannot browse folders right now.")
+            throw ServiceFailure(code: "unknownRequest", message: AppLocale.string("This computer cannot browse folders right now."))
         }
         let token = epoch, generation = connectionGeneration
         let page = try await connection.request { .folders(.init(id: $0, path: path)) }.decode(Companion.FolderPage.self)
@@ -1931,7 +1937,7 @@ final class HostStore {
     }
     func loadHomeFolder() async throws -> String {
         guard state == .connected, features.contains("folders") else {
-            throw ServiceFailure(code: "unknownRequest", message: "This computer cannot browse folders right now.")
+            throw ServiceFailure(code: "unknownRequest", message: AppLocale.string("This computer cannot browse folders right now."))
         }
         if let homeFolder, !homeFolder.isEmpty { return homeFolder }
         if let active = homeTask, active.epoch == epoch, active.generation == connectionGeneration {
@@ -1947,7 +1953,7 @@ final class HostStore {
             }
             let path = try await self.loadFolders(path: nil).path
             guard !path.isEmpty else {
-                throw ServiceFailure(code: "failed", message: "Could not resolve the home folder on this computer.")
+                throw ServiceFailure(code: "failed", message: AppLocale.string("Could not resolve the home folder on this computer."))
             }
             return path
         }
@@ -1956,7 +1962,7 @@ final class HostStore {
     }
     func createProject(_ draft: NewProjectDraft) async throws -> String {
         guard canCreateProject else {
-            throw ServiceFailure(code: "unknownRequest", message: "This computer cannot create projects right now.")
+            throw ServiceFailure(code: "unknownRequest", message: AppLocale.string("This computer cannot create projects right now."))
         }
         let token = epoch, generation = connectionGeneration
         let resolvedHome: String? = if draft.needsHomeExpansion {
@@ -2037,7 +2043,7 @@ final class HostStore {
                 } catch {
                     guard token == epoch, generation == connectionGeneration, state == .connected else { return .ignored }
                     let refreshMessage = (error as? ServiceFailure)?.message ?? error.localizedDescription
-                    let combined = "\(failure.message) Couldn’t refresh project counts: \(refreshMessage)"
+                    let combined = AppLocale.string("\(failure.message) Couldn’t refresh project counts: \(refreshMessage)")
                     sidebarError = combined
                     return .refreshFailed(combined)
                 }
@@ -2060,7 +2066,7 @@ final class HostStore {
         } catch {
             guard token == epoch, generation == connectionGeneration, state == .connected else { return false }
             let refreshMessage = (error as? ServiceFailure)?.message ?? error.localizedDescription
-            sidebarError = "Couldn’t refresh project counts: \(refreshMessage)"
+            sidebarError = AppLocale.string("Couldn’t refresh project counts: \(refreshMessage)")
             return false
         }
     }
@@ -2096,7 +2102,7 @@ final class HostStore {
         catalogFetchTask = (token, generation, task)
     }
     func start(_ draft: NewSessionDraft, grid: TerminalGrid) async throws -> AppDestination {
-        guard state == .connected, draft.kind.isSupported(by: features), !starting else { throw ServiceFailure(code: "failed", message: "This computer cannot start this session right now.") }
+        guard state == .connected, draft.kind.isSupported(by: features), !starting else { throw ServiceFailure(code: "failed", message: AppLocale.string("This computer cannot start this session right now.")) }
         starting = true
         defer { starting = false }
         let token = epoch, generation = connectionGeneration
@@ -2139,7 +2145,7 @@ final class HostStore {
         let liveTab = overview?.tabs.first { $0.id == tab.id } ?? tab
         guard state == .connected, draft.kind != .mission, draft.kind.isSupported(by: features), canAddPane(to: liveTab), !starting,
               actingOnSidebar.insert(tab.id).inserted else {
-            throw ServiceFailure(code: "failed", message: "This computer cannot add a pane right now.")
+            throw ServiceFailure(code: "failed", message: AppLocale.string("This computer cannot add a pane right now."))
         }
         starting = true
         defer { starting = false; actingOnSidebar.remove(tab.id) }
@@ -2157,7 +2163,7 @@ final class HostStore {
         let initialTab = overview?.tabs.first { $0.id == tab.id } ?? tab
         guard state == .connected, features.contains("startShell"), canAddPane(to: initialTab), !starting,
               actingOnSidebar.insert(tab.id).inserted else {
-            throw ServiceFailure(code: "failed", message: "This computer cannot start a terminal right now.")
+            throw ServiceFailure(code: "failed", message: AppLocale.string("This computer cannot start a terminal right now."))
         }
         starting = true
         defer { starting = false; actingOnSidebar.remove(tab.id) }
@@ -2173,7 +2179,7 @@ final class HostStore {
         let liveTab = overview?.tabs.first { $0.id == tab.id } ?? tab
         guard state == .connected, features.contains("startShell"), features.contains("layout"),
               liveTab.shells.isEmpty, pendingTabCleanups[liveTab.id] == nil else {
-            throw ServiceFailure(code: "failed", message: "This computer cannot start a terminal right now.")
+            throw ServiceFailure(code: "failed", message: AppLocale.string("This computer cannot start a terminal right now."))
         }
         let folder = (activeCwd?.isEmpty == false ? activeCwd : nil) ?? projectPath ?? ""
         let grid = terminals[beside].map { TerminalGrid(columns: $0.desiredColumns, rows: $0.desiredRows) } ?? fallbackGrid ?? TerminalGrid(columns: 80, rows: 24)
@@ -2298,10 +2304,10 @@ final class HostStore {
     func retryPlacement(_ placement: SessionPlacement) async throws -> AppDestination {
         if case .split = placement.kind {
             guard !starting, actingOnSidebar.insert(placement.tab).inserted else {
-                throw SessionPlacementFailure(placement: placement, message: "This computer cannot change this tab’s panes right now.")
+                throw SessionPlacementFailure(placement: placement, message: AppLocale.string("This computer cannot change this tab’s panes right now."))
             }
         } else {
-            guard !starting else { throw ServiceFailure(code: "failed", message: "This computer is already starting work.") }
+            guard !starting else { throw ServiceFailure(code: "failed", message: AppLocale.string("This computer is already starting work.")) }
         }
         starting = true
         defer {
@@ -2312,7 +2318,7 @@ final class HostStore {
         catch { throw SessionPlacementFailure(placement: placement, message: (error as? ServiceFailure)?.message ?? error.localizedDescription) }
     }
     private func place(_ placement: SessionPlacement) async throws -> AppDestination {
-        guard state == .connected, features.contains("layout") else { throw ServiceFailure(code: "unknownRequest", message: "This computer cannot place the session right now.") }
+        guard state == .connected, features.contains("layout") else { throw ServiceFailure(code: "unknownRequest", message: AppLocale.string("This computer cannot place the session right now.")) }
         let token = epoch, generation = connectionGeneration
         let activePlacement: SessionPlacement
         switch placement.kind {
@@ -2320,13 +2326,13 @@ final class HostStore {
             activePlacement = placement
         case .split(let beside):
             guard let liveTab = overview?.tabs.first(where: { $0.id == placement.tab }) else {
-                throw ServiceFailure(code: "notFound", message: "The tab no longer exists.")
+                throw ServiceFailure(code: "notFound", message: AppLocale.string("The tab no longer exists."))
             }
             if liveTab.panes.sessionIDs.contains(placement.session) {
                 return .terminal(.init(host: HostID(rawValue: computer.id), local: placement.session))
             }
             guard pendingTabCleanups[liveTab.id] == nil else {
-                throw ServiceFailure(code: "failed", message: "Finish cleaning up the empty split slot before changing this tab's panes.")
+                throw ServiceFailure(code: "failed", message: AppLocale.string("Finish cleaning up the empty split slot before changing this tab's panes."))
             }
             activePlacement = SessionPlacement(session: placement.session, tab: liveTab, beside: beside)
         }
@@ -2336,8 +2342,8 @@ final class HostStore {
     }
     func renameAlertTitle(for session: String, in tab: Companion.Tab?) -> String {
         let resolvedTab = tab ?? paneTab(session)
-        if let resolvedTab, renamesTab(for: resolvedTab) { return "Rename tab" }
-        return overview?.sessions[session]?.kind.effective == .shell ? "Rename terminal" : "Rename chat"
+        if let resolvedTab, renamesTab(for: resolvedTab) { return AppLocale.string("Rename tab") }
+        return overview?.sessions[session]?.kind.effective == .shell ? AppLocale.string("Rename terminal") : AppLocale.string("Rename chat")
     }
     func performRename(session: String, in tab: Companion.Tab?, name: String) async {
         let resolvedTab = tab ?? paneTab(session)

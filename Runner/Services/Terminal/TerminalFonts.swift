@@ -165,7 +165,7 @@ enum TerminalFonts {
         var seen = Set<String>([TerminalPreferences.defaultFontFamily])
 
         for family in resolvedSystem where !userSet.contains(family) && seen.insert(family).inserted {
-            let detail = family == sfMonoFamily ? "The iPhone's system monospaced font" : "Apple"
+            let detail = family == sfMonoFamily ? AppLocale.string("The iPhone's system monospaced font") : "Apple"
             entries.append(TerminalFontEntry(family: family, detail: detail, isInstalled: true))
         }
 
@@ -178,7 +178,7 @@ enum TerminalFonts {
             let available = isAvailable(family)
             entries.append(TerminalFontEntry(
                 family: family,
-                detail: available ? "Installed by you" : "Not installed",
+                detail: available ? AppLocale.string("Installed by you") : AppLocale.string("Not installed"),
                 isInstalled: available
             ))
         }

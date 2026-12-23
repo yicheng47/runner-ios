@@ -9,10 +9,10 @@ struct TerminalSettingsView: View {
             TerminalPreviewCard(preferences: store.preferences)
                 .padding(.top, 4)
 
-            SettingsSection(title: "Look", detail: true)
+            SettingsSection(title: AppLocale.string("Look"), detail: true)
             Panel(cornerRadius: 14) {
                 NavigationLink(value: AppDestination.settingsPage(.font)) {
-                    SettingsNavigationDetailRow(title: "Font", symbol: "textformat") {
+                    SettingsNavigationDetailRow(title: AppLocale.string("Font"), symbol: "textformat") {
                         Text(store.preferences.fontFamily)
                             .settingsFont(15)
                             .foregroundStyle(Palette.secondary)
@@ -23,9 +23,9 @@ struct TerminalSettingsView: View {
 
                 SettingsSeparator()
 
-                SettingsControlRow(title: "Text size", symbol: "textformat.size", stackAtLargeText: true) {
+                SettingsControlRow(title: AppLocale.string("Text size"), symbol: "textformat.size", stackAtLargeText: true) {
                     HStack(spacing: 10) {
-                        Text("\(Int(store.preferences.clampedFontSize)) pt")
+                        Text(verbatim: "\(Int(store.preferences.clampedFontSize)) pt")
                             .settingsFont(15)
                             .monospacedDigit()
                             .foregroundStyle(Palette.secondary)
@@ -49,7 +49,7 @@ struct TerminalSettingsView: View {
 
                 SettingsSeparator()
 
-                SettingsControlRow(title: "Line height", symbol: "arrow.up.and.down.text.horizontal", stackAtLargeText: true) {
+                SettingsControlRow(title: AppLocale.string("Line height"), symbol: "arrow.up.and.down.text.horizontal", stackAtLargeText: true) {
                     HStack(spacing: 10) {
                         Text(store.preferences.formattedLineHeight)
                             .settingsFont(15)
@@ -75,7 +75,7 @@ struct TerminalSettingsView: View {
 
                 SettingsSeparator()
 
-                SettingsControlRow(title: "Cursor", symbol: "character.cursor.ibeam", stackAtLargeText: true) {
+                SettingsControlRow(title: AppLocale.string("Cursor"), symbol: "character.cursor.ibeam", stackAtLargeText: true) {
                     SettingsSegmentedControl(
                         options: TerminalCursorShape.allCases,
                         selection: $store.preferences.cursorStyle,
@@ -85,18 +85,18 @@ struct TerminalSettingsView: View {
 
                 SettingsSeparator()
 
-                SettingsControlRow(title: "Blinking cursor", symbol: "circle.dotted") {
+                SettingsControlRow(title: AppLocale.string("Blinking cursor"), symbol: "circle.dotted") {
                     Toggle("Blinking cursor", isOn: $store.preferences.blinkingCursor)
                         .labelsHidden()
                         .tint(Palette.accent)
                 }
             }
-            SettingsNote(text: "Pinch a terminal to change its text size there too. Terminal colors follow Settings › Appearance.")
+            SettingsNote(text: AppLocale.string("Pinch a terminal to change its text size there too. Terminal colors follow Settings › Appearance."))
 
-            SettingsSection(title: "Keyboard", detail: true)
+            SettingsSection(title: AppLocale.string("Keyboard"), detail: true)
             Panel(cornerRadius: 14) {
                 NavigationLink(value: AppDestination.settingsPage(.keyRow)) {
-                    SettingsNavigationDetailRow(title: "Key row", symbol: "keyboard") {
+                    SettingsNavigationDetailRow(title: AppLocale.string("Key row"), symbol: "keyboard") {
                         Text("Agent · Shell")
                             .settingsFont(15)
                             .foregroundStyle(Palette.secondary)
@@ -107,7 +107,7 @@ struct TerminalSettingsView: View {
 
                 SettingsSeparator()
 
-                SettingsControlRow(title: "Typing", subtitle: "Draft holds keys until Send", symbol: "character.cursor.ibeam", stackAtLargeText: true) {
+                SettingsControlRow(title: AppLocale.string("Typing"), subtitle: AppLocale.string("Draft holds keys until Send"), symbol: "character.cursor.ibeam", stackAtLargeText: true) {
                     SettingsSegmentedControl(
                         options: TerminalTypingMode.allCases,
                         selection: $store.preferences.typing,
@@ -117,22 +117,22 @@ struct TerminalSettingsView: View {
 
                 SettingsSeparator()
 
-                SettingsControlRow(title: "Keyboard on open", subtitle: "Show it when a session opens", symbol: "keyboard") {
+                SettingsControlRow(title: AppLocale.string("Keyboard on open"), subtitle: AppLocale.string("Show it when a session opens"), symbol: "keyboard") {
                     Toggle("Keyboard on open", isOn: $store.preferences.keyboardOnOpen)
                         .labelsHidden()
                         .tint(Palette.accent)
                 }
             }
 
-            SettingsSection(title: "Behavior", detail: true)
+            SettingsSection(title: AppLocale.string("Behavior"), detail: true)
             Panel(cornerRadius: 14) {
-                SettingsControlRow(title: "Keep awake", subtitle: "While a session is open", symbol: "sun.max") {
+                SettingsControlRow(title: AppLocale.string("Keep awake"), subtitle: AppLocale.string("While a session is open"), symbol: "sun.max") {
                     Toggle("Keep awake", isOn: $store.preferences.keepAwake)
                         .labelsHidden()
                         .tint(Palette.accent)
                 }
             }
-            SettingsNote(text: "Terminals fit this iPhone while you control them. The desktop gets its size back when it takes control.")
+            SettingsNote(text: AppLocale.string("Terminals fit this iPhone while you control them. The desktop gets its size back when it takes control."))
         }
     }
 }

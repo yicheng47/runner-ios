@@ -68,7 +68,7 @@ struct SessionScreen<Content: View>: View {
 
     private var header: some View {
         HStack(spacing: 4) {
-            GlassCircleButton(symbol: "chevron.left", label: "Back", identifier: "session.back") { dismiss() }
+            GlassCircleButton(symbol: "chevron.left", label: AppLocale.string("Back"), identifier: "session.back") { dismiss() }
             Group {
                 if let paneContext {
                     Button { toggle(.panes) } label: { title(paneContext) }
@@ -78,7 +78,7 @@ struct SessionScreen<Content: View>: View {
                 } else {
                     titleRow(host.paneTab(session.id.local).map { host.tabTitle($0) } ?? session.title, pane: nil)
                         .accessibilityElement(children: .combine)
-                        .accessibilityValue(host.archivingChats.contains(session.id.local) ? "Archiving" : "")
+                        .accessibilityValue(host.archivingChats.contains(session.id.local) ? AppLocale.string("Archiving") : "")
                         .accessibilityIdentifier("session.title")
                 }
             }.frame(maxWidth: .infinity)
@@ -130,7 +130,7 @@ struct SessionScreen<Content: View>: View {
         }
     }
     private func paneName(_ pane: DemoSession) -> String {
-        pane.kind == .shell ? host.overview?.sessions[pane.id.local]?.runtime ?? "Terminal" : pane.runtime.rawValue
+        pane.kind == .shell ? host.overview?.sessions[pane.id.local]?.runtime ?? AppLocale.string("Terminal") : pane.runtime.displayName
     }
     private func panes(_ context: TabPaneContext) -> [DemoSession] {
         host.tabPaneIDs(context.tab).compactMap { store.session(.init(host: context.hostID, local: $0)) }
@@ -147,7 +147,7 @@ struct SessionScreen<Content: View>: View {
             id: "\(idPrefix).\(local)",
             leading: .mark(pane.runtime, tint: .of(kind: pane.kind == .shell ? .terminal : .chat, runtime: pane.runtime, stopped: paneStopped), avatarSeed: pane.avatarSeed),
             title: pane.title,
-            detail: Text("\(paneDetailPrefix(pane, local: local)) · \(host.paneState(local))"),
+            detail: Text(verbatim: "\(paneDetailPrefix(pane, local: local)) · \(host.paneState(local))"),
             trailing: trailing,
             height: 52,
             titleWeight: .semibold,
@@ -179,7 +179,7 @@ struct SessionScreen<Content: View>: View {
         let existingPage = GlassMenuPage(
             groups: [existingItems],
             width: 300,
-            groupTitles: existingItems.isEmpty ? [:] : [0: "Add to this tab"],
+            groupTitles: existingItems.isEmpty ? [:] : [0: AppLocale.string("Add to this tab")],
             scrollableGroups: [0: 260]
         )
 
@@ -188,19 +188,19 @@ struct SessionScreen<Content: View>: View {
             GlassMenuItem(
                 id: "tab.addPane.chat",
                 leading: .symbol("plus.bubble"),
-                title: "New chat…",
+                title: AppLocale.string("New chat…"),
                 enabled: canAddNow && host.features.contains("startChat") && context.startChat != nil
             ) { context.startChat?() },
             GlassMenuItem(
                 id: "tab.addPane.terminal",
                 leading: .symbol("terminal"),
-                title: "New terminal",
+                title: AppLocale.string("New terminal"),
                 enabled: canAddNow && host.features.contains("startShell") && context.startTerminal != nil
             ) { context.startTerminal?() },
             GlassMenuItem(
                 id: "tab.addPane.existing",
                 leading: .symbol("list.bullet"),
-                title: "Existing session…",
+                title: AppLocale.string("Existing session…"),
                 trailing: .chevron,
                 enabled: canAddNow && !existingItems.isEmpty && context.addExisting != nil,
                 next: existingItems.isEmpty ? nil : existingPage
@@ -208,14 +208,14 @@ struct SessionScreen<Content: View>: View {
         ]
 
         if currentPanes.count <= 1 {
-            return GlassMenuPage(groups: [paneItems, addItems], width: 300, groupTitles: [1: "Add a pane"])
+            return GlassMenuPage(groups: [paneItems, addItems], width: 300, groupTitles: [1: AppLocale.string("Add a pane")])
         }
 
-        let addSubpage = GlassMenuPage(title: "Add a pane", groups: [addItems], width: 300)
+        let addSubpage = GlassMenuPage(title: AppLocale.string("Add a pane"), groups: [addItems], width: 300)
         let addPaneTrigger = GlassMenuItem(
             id: "tab.addPane",
             leading: .symbol("plus"),
-            title: "Add pane…",
+            title: AppLocale.string("Add pane…"),
             trailing: .chevron,
             next: addSubpage
         ) {}
@@ -226,8 +226,8 @@ struct SessionScreen<Content: View>: View {
         )
     }
     private func paneLabel(_ context: TabPaneContext) -> String {
-        if panes(context).count > 1 { return "Panes, \(host.tabTitle(context.tab)), \(paneName(session))" }
-        return "Panes, \(host.tabTitle(context.tab))"
+        if panes(context).count > 1 { return AppLocale.string("Panes, \(host.tabTitle(context.tab)), \(paneName(session))") }
+        return AppLocale.string("Panes, \(host.tabTitle(context.tab))")
     }
     private func paneValue(_ context: TabPaneContext) -> String {
         let panes = panes(context)
@@ -239,9 +239,9 @@ struct SessionScreen<Content: View>: View {
 /// Over the terminal area of a stopped chat: the desktop's card, or the pill while it comes back.
 struct StoppedChatOverlayView: View {
     let state: StoppedChatOverlay
-    var title = "Chat stopped"
-    var detail = "The PTY is closed, but the conversation is preserved. Resume to pick up where you left off."
-    var resumeLabel = "Resume"
+    var title: String = AppLocale.string("Chat stopped")
+    var detail: String = AppLocale.string("The PTY is closed, but the conversation is preserved. Resume to pick up where you left off.")
+    var resumeLabel: String = AppLocale.string("Resume")
     var identifier = "chat"
     var scrimColor: Color? = nil
     let resume: () -> Void
@@ -253,7 +253,7 @@ struct StoppedChatOverlayView: View {
             (scrimColor ?? Palette.terminal).opacity(0.7).allowsHitTesting(false).accessibilityHidden(true)
             switch state {
             case .resuming:
-                SessionTransitionPill(title: "Resuming…", identifier: "chat.resuming")
+                SessionTransitionPill(title: AppLocale.string("Resuming…"), identifier: "chat.resuming")
             case .card(let button):
                 StoppedOverlayCardHost {
                     card(button)
@@ -317,6 +317,7 @@ private struct StoppedOverlayCardHost<Content: View>: UIViewControllerRepresenta
                 .environment(\.uiTextSizeCap, context.environment.uiTextSizeCap)
                 .environment(\.dynamicTypeSize, context.environment.dynamicTypeSize)
                 .environment(\.colorScheme, context.environment.colorScheme)
+                .environment(\.locale, context.environment.locale)
         )
     }
 }

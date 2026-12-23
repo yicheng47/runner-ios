@@ -107,10 +107,10 @@ struct ServiceFailure: Error, LocalizedError, Sendable {
     var errorDescription: String? {
         switch code {
         case "unauthenticated": ConnectionState.signedOut.message
-        case "resource_exhausted": "Runner Hub is busy. Try again shortly."
-        case "invalid_argument": "Runner Hub couldn’t accept this request. Start sign-in again."
-        case "permission_denied": "Runner Hub refused this request."
-        default: "Runner Hub is unavailable. Try again."
+        case "resource_exhausted": AppLocale.string("Runner Hub is busy. Try again shortly.")
+        case "invalid_argument": AppLocale.string("Runner Hub couldn’t accept this request. Start sign-in again.")
+        case "permission_denied": AppLocale.string("Runner Hub refused this request.")
+        default: AppLocale.string("Runner Hub is unavailable. Try again.")
         }
     }
 }
@@ -152,7 +152,7 @@ struct AccountService: Sendable {
         guard http.statusCode == 200 else {
             let failure = try? JSONDecoder().decode(Failure.self, from: data)
             let code = [400: "invalid_argument", 401: "unauthenticated", 403: "permission_denied", 404: "not_found", 429: "resource_exhausted", 500: "internal"][http.statusCode] ?? "unavailable"
-            throw ServiceFailure(code: failure?.code ?? code, message: failure?.message ?? "Runner Hub is unavailable.", retryAfter: Self.retryAfter(http.value(forHTTPHeaderField: "Retry-After")))
+            throw ServiceFailure(code: failure?.code ?? code, message: failure?.message ?? AppLocale.string("Runner Hub is unavailable."), retryAfter: Self.retryAfter(http.value(forHTTPHeaderField: "Retry-After")))
         }
         return try JSONDecoder().decode(Response.self, from: data)
     }

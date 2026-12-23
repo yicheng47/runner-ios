@@ -310,6 +310,8 @@ struct RemoteTopologyCard: View {
 
     private func peerButton(_ node: TopologyPeerNode) -> some View {
         let isUnpaired = node.kind == .unpairedOnline
+        let peerLabel = node.rttLabel.map { "\(node.name), \(node.statusText), \($0)" }
+            ?? "\(node.name), \(node.statusText)"
         return Button {
             if isUnpaired {
                 onPairPIN(node.id)
@@ -366,8 +368,8 @@ struct RemoteTopologyCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(node.rttLabel.map { "\(node.name), \(node.statusText), \($0)" } ?? "\(node.name), \(node.statusText)")
-        .accessibilityHint(isUnpaired ? "Pair with relay PIN" : "Open computer routes and details")
+        .accessibilityLabel(peerLabel)
+        .accessibilityHint(isUnpaired ? AppLocale.string("Pair with relay PIN") : AppLocale.string("Open computer routes and details"))
         .accessibilityIdentifier("topology.peer.\(node.id.rawValue)")
     }
 
@@ -482,8 +484,8 @@ struct RemoteTopologyCard: View {
             compactLinkRow(node: active, isActive: true)
             if !attentionNodes.isEmpty {
                 Text(attentionNodes.count == 1
-                    ? "\(attentionNodes[0].name) needs attention below"
-                    : "\(attentionNodes.count) computers need attention below")
+                    ? AppLocale.string("\(attentionNodes[0].name) needs attention below")
+                    : AppLocale.string("\(attentionNodes.count) computers need attention below"))
                     .settingsFont(12, relativeTo: .caption)
                     .foregroundStyle(attentionNodes.contains { $0.tone == .danger } ? Palette.danger : (Palette.activeTheme.isLight ? Palette.warningInk : Palette.warning))
                     .accessibilityIdentifier("topology.compact.attentionNote")
@@ -532,7 +534,7 @@ struct RemoteTopologyCard: View {
                     Image(systemName: "iphone")
                         .foregroundStyle(node.tone == .muted ? Palette.secondary : node.tone.textColor)
                         .accessibilityHidden(true)
-                    Text(node.kind == .turnedOff ? node.name : "iPhone → \(node.name)")
+                    Text(node.kind == .turnedOff ? node.name : AppLocale.string("iPhone → \(node.name)"))
                         .settingsFont(14, weight: .semibold, relativeTo: .subheadline)
                         .foregroundStyle(Palette.text)
                         .fixedSize(horizontal: false, vertical: true)
@@ -771,7 +773,7 @@ struct RemoteTopologyCard: View {
         }
         .buttonStyle(.plain)
         .fixedSize(horizontal: true, vertical: false)
-        .accessibilityLabel("\(count) offline \(count == 1 ? "computer" : "computers")")
+        .accessibilityLabel("\(count) offline computers")
         .accessibilityHint("Scroll to Paired computers")
         .accessibilityIdentifier("topology.offlineTotal")
     }
@@ -879,7 +881,7 @@ struct HostLinkPathWell: View {
             HStack(spacing: 6) {
                 Image(systemName: "iphone")
                     .foregroundStyle(state.tone == .muted ? Palette.secondary : state.tone.textColor)
-                Text(state == .turnedOff ? hostName : "iPhone → \(hostName)")
+                Text(state == .turnedOff ? hostName : AppLocale.string("iPhone → \(hostName)"))
                     .settingsFont(14, weight: .semibold, relativeTo: .subheadline)
                     .foregroundStyle(Palette.text)
             }
@@ -947,7 +949,7 @@ struct HostLinkPathWell: View {
                     Image(systemName: "iphone")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(state == .offline || state == .revoked ? Palette.secondary : state.tone.textColor)
-                    Text("iPhone")
+                    Text(verbatim: "iPhone")
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(Palette.text)
                         .lineLimit(1)

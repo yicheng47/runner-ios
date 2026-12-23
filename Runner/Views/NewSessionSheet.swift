@@ -346,7 +346,7 @@ struct NewSessionSheet: View {
                             }
                         }
                         if submitting {
-                            ProgressView(pendingPlacement == nil ? "Starting on \(host.computer.name)" : splitTarget == nil ? "Placing in Sessions" : "Adding to tab")
+                            ProgressView(pendingPlacement == nil ? AppLocale.string("Starting on \(host.computer.name)") : splitTarget == nil ? AppLocale.string("Placing in Sessions") : AppLocale.string("Adding to tab"))
                                 .frame(maxWidth: .infinity)
                         }
                     }
@@ -367,7 +367,7 @@ struct NewSessionSheet: View {
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 2) {
-                        Text(kind.rawValue)
+                        Text(kind.title)
                             .uiFont(.subbody, weight: .semibold)
                             .accessibilityIdentifier("new.heading")
                         Text("on \(host.computer.name)")
@@ -386,7 +386,7 @@ struct NewSessionSheet: View {
                         .disabled(submitting)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(pendingPlacement == nil ? "Start" : "Retry") { start() }
+                    Button(pendingPlacement == nil ? AppLocale.string("Start") : AppLocale.string("Retry")) { start() }
                         .uiFont(.body, weight: .semibold)
                         .uiTextCappedAtLarge()
                         .disabled(startDisabled)
@@ -566,7 +566,7 @@ struct NewSessionSheet: View {
         return Panel(cornerRadius: 14) {
             menuRow(
                 field: .agent,
-                title: "Agent",
+                title: AppLocale.string("Agent"),
                 titleColor: roleSelected ? Palette.muted : Palette.text,
                 value: agentValue,
                 valueColor: agentValueColor,
@@ -583,8 +583,9 @@ struct NewSessionSheet: View {
             Divider().overlay(Palette.line).padding(.horizontal, 14)
 
             pushRow(
-                title: "Role",
-                value: selectedRole?.name ?? (missingPreselectionNotice != nil ? "Unavailable" : "None"),
+                title: AppLocale.string("Role"),
+                labelIdentifier: "new.label.role",
+                value: selectedRole?.name ?? (missingPreselectionNotice != nil ? AppLocale.string("Unavailable") : AppLocale.string("None")),
                 valueColor: selectedRole != nil ? Palette.text : Palette.secondary,
                 identifier: "new.role"
             ) {
@@ -600,7 +601,7 @@ struct NewSessionSheet: View {
 
             menuRow(
                 field: .model,
-                title: "Model",
+                title: AppLocale.string("Model"),
                 value: modelValue,
                 valueColor: activeMenu == .model ? Palette.text : Palette.secondary
             ) {
@@ -614,7 +615,7 @@ struct NewSessionSheet: View {
 
                 menuRow(
                     field: .effort,
-                    title: "Effort",
+                    title: AppLocale.string("Effort"),
                     value: effortValue,
                     valueColor: activeMenu == .effort ? Palette.text : Palette.secondary
                 ) {
@@ -629,7 +630,7 @@ struct NewSessionSheet: View {
 
                 menuRow(
                     field: .speed,
-                    title: "Speed",
+                    title: AppLocale.string("Speed"),
                     value: speedValue,
                     valueColor: activeMenu == .speed ? Palette.text : Palette.secondary
                 ) {
@@ -647,8 +648,9 @@ struct NewSessionSheet: View {
         return VStack(spacing: 14) {
             Panel(cornerRadius: 14) {
                 pushRow(
-                    title: "Crew",
-                    value: selectedCrew?.name ?? "Choose a crew",
+                    title: AppLocale.string("Crew"),
+                    labelIdentifier: "new.label.crew",
+                    value: selectedCrew?.name ?? AppLocale.string("Choose a crew"),
                     valueColor: selectedCrew != nil ? Palette.text : Palette.secondary,
                     identifier: "new.crew"
                 ) {
@@ -665,7 +667,7 @@ struct NewSessionSheet: View {
                         HStack(spacing: 6) {
                             ForEach(crew.slots, id: \.handle) { slot in
                                 let handle = NewSessionPickerCatalog.cleanHandle(slot.handle)
-                                Text("@\(handle)\(slot.lead ? " · lead" : "")")
+                                Text(slot.lead ? AppLocale.string("@\(handle) · lead") : "@\(handle)")
                                     .uiFont(.badge, weight: slot.lead ? .semibold : .medium)
                                     .foregroundStyle(slot.lead ? Palette.accent : Palette.secondary)
                                     .padding(.horizontal, 8)
@@ -706,8 +708,8 @@ struct NewSessionSheet: View {
     }
 
     private func placePanel(_ catalog: Companion.Catalog) -> some View {
-        let projectName = catalog.projects.first { $0.id == draft.project }?.name ?? "No project"
-        let folderDisplay = draft.folder.isEmpty ? "Default" : SessionPlace.compact(draft.folder, home: host.homeFolder)
+        let projectName = catalog.projects.first { $0.id == draft.project }?.name ?? AppLocale.string("No project")
+        let folderDisplay = draft.folder.isEmpty ? AppLocale.string("Default") : SessionPlace.compact(draft.folder, home: host.homeFolder)
         return Panel(cornerRadius: 14) {
             if splitTarget != nil {
                 HStack(spacing: 8) {
@@ -729,7 +731,8 @@ struct NewSessionSheet: View {
                 .accessibilityIdentifier("new.project")
             } else {
                 pushRow(
-                    title: "Project",
+                    title: AppLocale.string("Project"),
+                    labelIdentifier: "new.label.project",
                     value: projectName,
                     valueColor: Palette.secondary,
                     identifier: "new.project"
@@ -744,7 +747,8 @@ struct NewSessionSheet: View {
             Divider().overlay(Palette.line).padding(.horizontal, 14)
 
             pushRow(
-                title: "Folder",
+                title: AppLocale.string("Folder"),
+                labelIdentifier: "new.label.folder",
                 value: folderDisplay,
                 valueColor: Palette.secondary,
                 truncationMode: .middle,
@@ -803,6 +807,7 @@ struct NewSessionSheet: View {
 
     private func pushRow<Accessory: View>(
         title: String,
+        labelIdentifier: String,
         value: String,
         valueColor: Color,
         truncationMode: Text.TruncationMode = .tail,
@@ -814,7 +819,7 @@ struct NewSessionSheet: View {
             HStack(spacing: 8) {
                 Text(title)
                     .foregroundStyle(Palette.text)
-                    .accessibilityIdentifier("new.label.\(title.lowercased())")
+                    .accessibilityIdentifier(labelIdentifier)
                 Spacer(minLength: 8)
                 accessory()
                 Text(value)
@@ -840,14 +845,14 @@ struct NewSessionSheet: View {
     private func help(_ catalog: Companion.Catalog) -> String {
         if splitTarget != nil {
             if let projectName = catalog.projects.first(where: { $0.id == draft.project })?.name {
-                return "Added as a pane in this split tab’s project (\(projectName)). You can still pick a different folder or role."
+                return AppLocale.string("Added as a pane in this split tab’s project (\(projectName)). You can still pick a different folder or role.")
             }
-            return "Added as a pane in this split tab. You can still pick a different folder or role."
+            return AppLocale.string("Added as a pane in this split tab. You can still pick a different folder or role.")
         }
         return switch kind {
-        case .chat: "Uses this computer’s agents and defaults. Choosing a role sets its agent; Folder follows the project."
-        case .mission: "The lead gets the goal and every slot starts in the folder. Crews and roles are set up on the computer."
-        case .terminal: "Opens a shell on \(host.computer.name) in this folder. Folder follows the project."
+        case .chat: AppLocale.string("Uses this computer’s agents and defaults. Choosing a role sets its agent; Folder follows the project.")
+        case .mission: AppLocale.string("The lead gets the goal and every slot starts in the folder. Crews and roles are set up on the computer.")
+        case .terminal: AppLocale.string("Opens a shell on \(host.computer.name) in this folder. Folder follows the project.")
         }
     }
 
@@ -869,9 +874,9 @@ struct NewSessionSheet: View {
             case .applied:
                 missingPreselectionNotice = nil
             case .missingRequestedCrew:
-                missingPreselectionNotice = "This crew is no longer available on \(host.computer.name). Choose another crew or cancel."
+                missingPreselectionNotice = AppLocale.string("This crew is no longer available on \(host.computer.name). Choose another crew or cancel.")
             case .missingRequestedRole:
-                missingPreselectionNotice = "This role is no longer available on \(host.computer.name). Choose another role or agent, or cancel."
+                missingPreselectionNotice = AppLocale.string("This role is no longer available on \(host.computer.name). Choose another role or agent, or cancel.")
             }
             if host.features.contains("folders") {
                 aliasTask?.cancel()
@@ -1220,19 +1225,19 @@ struct NewSessionProjectPickerView: View {
 
     var body: some View {
         NewSessionPickerScaffold(
-            title: "Project",
+            title: AppLocale.string("Project"),
             computerName: host.computer.name,
             kindID: "project",
-            searchPrompt: "Search projects…",
+            searchPrompt: AppLocale.string("Search projects…"),
             query: $query
         ) {
             if trimmedQuery.isEmpty {
                 Panel(cornerRadius: 14) {
                     PickerOptionRow(
-                        title: "No project",
-                        subtitle: "Start outside any project",
+                        title: AppLocale.string("No project"),
+                        subtitle: AppLocale.string("Start outside any project"),
                         selected: selectedProjectID.isEmpty,
-                        accessibilityLabel: "No project, Start outside any project",
+                        accessibilityLabel: AppLocale.string("No project, Start outside any project"),
                         identifier: "new.picker.project.none"
                     ) {
                         PickerLeadingIconBox(systemName: "minus", selected: selectedProjectID.isEmpty, muted: true)
@@ -1247,8 +1252,8 @@ struct NewSessionProjectPickerView: View {
             if !trimmedQuery.isEmpty {
                 if matches.isEmpty {
                     PickerEmptySearchState(
-                        headline: "No projects match this search.",
-                        detail: "Try another project name or folder path.",
+                        headline: AppLocale.string("No projects match this search."),
+                        detail: AppLocale.string("Try another project name or folder path."),
                         identifierPrefix: "new.picker.project"
                     ) {
                         query = ""
@@ -1256,7 +1261,7 @@ struct NewSessionProjectPickerView: View {
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 6) {
-                            PickerSectionHeader(title: "Matches", count: matches.count)
+                            PickerSectionHeader(title: AppLocale.string("Matches"), count: matches.count)
                             projectPanel(matches, prefix: "new.picker.project.row")
                         }
                         .padding(.horizontal, 16)
@@ -1269,14 +1274,14 @@ struct NewSessionProjectPickerView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         if showsRecent {
                             VStack(alignment: .leading, spacing: 6) {
-                                PickerSectionHeader(title: "Recent")
+                                PickerSectionHeader(title: AppLocale.string("Recent"))
                                 projectPanel(recentProjects, prefix: "new.picker.project.recent")
                             }
                         }
 
                         if !allProjects.isEmpty {
                             VStack(alignment: .leading, spacing: 6) {
-                                PickerSectionHeader(title: "All projects", count: allProjects.count)
+                                PickerSectionHeader(title: AppLocale.string("All projects"), count: allProjects.count)
                                 projectPanel(allProjects, prefix: "new.picker.project.row")
                             }
                         }
@@ -1340,19 +1345,19 @@ struct NewSessionRolePickerView: View {
 
     var body: some View {
         NewSessionPickerScaffold(
-            title: "Role",
+            title: AppLocale.string("Role"),
             computerName: host.computer.name,
             kindID: "role",
-            searchPrompt: "Search roles…",
+            searchPrompt: AppLocale.string("Search roles…"),
             query: $query
         ) {
             if trimmedQuery.isEmpty {
                 Panel(cornerRadius: 14) {
                     PickerOptionRow(
-                        title: "None",
-                        subtitle: "Pick an agent and model directly",
+                        title: AppLocale.string("None"),
+                        subtitle: AppLocale.string("Pick an agent and model directly"),
                         selected: selectedRoleID.isEmpty,
-                        accessibilityLabel: "None, Pick an agent and model directly",
+                        accessibilityLabel: AppLocale.string("None, Pick an agent and model directly"),
                         identifier: "new.picker.role.none"
                     ) {
                         PickerLeadingIconBox(systemName: "minus", selected: selectedRoleID.isEmpty, muted: true)
@@ -1367,8 +1372,8 @@ struct NewSessionRolePickerView: View {
             if !trimmedQuery.isEmpty {
                 if matches.isEmpty {
                     PickerEmptySearchState(
-                        headline: "No roles match this search.",
-                        detail: "Try another role name, @handle, or agent.",
+                        headline: AppLocale.string("No roles match this search."),
+                        detail: AppLocale.string("Try another role name, @handle, or agent."),
                         identifierPrefix: "new.picker.role"
                     ) {
                         query = ""
@@ -1376,7 +1381,7 @@ struct NewSessionRolePickerView: View {
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 6) {
-                            PickerSectionHeader(title: "Matches", count: matches.count)
+                            PickerSectionHeader(title: AppLocale.string("Matches"), count: matches.count)
                             rolePanel(matches, prefix: "new.picker.role.row")
                         }
                         .padding(.horizontal, 16)
@@ -1389,14 +1394,14 @@ struct NewSessionRolePickerView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         if showsRecent {
                             VStack(alignment: .leading, spacing: 6) {
-                                PickerSectionHeader(title: "Recent")
+                                PickerSectionHeader(title: AppLocale.string("Recent"))
                                 rolePanel(recentRoles, prefix: "new.picker.role.recent")
                             }
                         }
 
                         if !allRoles.isEmpty {
                             VStack(alignment: .leading, spacing: 6) {
-                                PickerSectionHeader(title: "All roles", count: allRoles.count)
+                                PickerSectionHeader(title: AppLocale.string("All roles"), count: allRoles.count)
                                 rolePanel(allRoles, prefix: "new.picker.role.row")
                             }
                         }
@@ -1469,27 +1474,27 @@ struct NewSessionFolderPickerView: View {
     }
     private var defaultSubtitle: String {
         if let selectedProject {
-            return "Follows \(selectedProject.name) · \(SessionPlace.compact(selectedProject.path, home: host.homeFolder))"
+            return AppLocale.string("Follows \(selectedProject.name) · \(SessionPlace.compact(selectedProject.path, home: host.homeFolder))")
         }
-        return "Uses \(host.computer.name)’s default folder"
+        return AppLocale.string("Uses \(host.computer.name)’s default folder")
     }
 
     var body: some View {
         NewSessionPickerScaffold(
-            title: "Folder",
+            title: AppLocale.string("Folder"),
             computerName: host.computer.name,
             kindID: "folder",
-            searchPrompt: "Search folders…",
+            searchPrompt: AppLocale.string("Search folders…"),
             query: $query
         ) {
             if trimmedQuery.isEmpty {
                 Panel(cornerRadius: 14) {
                     PickerOptionRow(
-                        title: "Default folder",
+                        title: AppLocale.string("Default folder"),
                         subtitle: defaultSubtitle,
                         subtitleTruncation: .middle,
                         selected: defaultSelected,
-                        accessibilityLabel: "Default folder, \(defaultSubtitle)",
+                        accessibilityLabel: AppLocale.string("Default folder, \(defaultSubtitle)"),
                         identifier: "new.picker.folder.default"
                     ) {
                         PickerLeadingIconBox(systemName: "sparkles", selected: defaultSelected)
@@ -1504,8 +1509,8 @@ struct NewSessionFolderPickerView: View {
             if !trimmedQuery.isEmpty {
                 if matches.isEmpty {
                     PickerEmptySearchState(
-                        headline: "No folders match this search.",
-                        detail: "Try another folder path or project name.",
+                        headline: AppLocale.string("No folders match this search."),
+                        detail: AppLocale.string("Try another folder path or project name."),
                         identifierPrefix: "new.picker.folder"
                     ) {
                         query = ""
@@ -1513,7 +1518,7 @@ struct NewSessionFolderPickerView: View {
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 6) {
-                            PickerSectionHeader(title: "Matches", count: matches.count)
+                            PickerSectionHeader(title: AppLocale.string("Matches"), count: matches.count)
                             folderPanel(matches, suppressProjectDefaultCheck: false)
                         }
                         .padding(.horizontal, 16)
@@ -1526,14 +1531,14 @@ struct NewSessionFolderPickerView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         if !sections.recent.isEmpty {
                             VStack(alignment: .leading, spacing: 6) {
-                                PickerSectionHeader(title: "Recent folders")
+                                PickerSectionHeader(title: AppLocale.string("Recent folders"))
                                 folderPanel(sections.recent, suppressProjectDefaultCheck: true)
                             }
                         }
 
                         if !sections.projects.isEmpty {
                             VStack(alignment: .leading, spacing: 6) {
-                                PickerSectionHeader(title: "Project folders", count: sections.projects.count)
+                                PickerSectionHeader(title: AppLocale.string("Project folders"), count: sections.projects.count)
                                 folderPanel(sections.projects, suppressProjectDefaultCheck: true)
                             }
                         }
@@ -1591,7 +1596,7 @@ struct NewSessionFolderPickerView: View {
                     )
                     let selected = rawMatch && !(suppressProjectDefaultCheck && defaultSelected)
                     let identifier = option.projectID.map { "new.picker.folder.project.\($0)" } ?? "new.picker.folder.recent.\(compacted)"
-                    let accessibilityLabel = option.projectName.map { "\(compacted), project \($0)" } ?? compacted
+                    let accessibilityLabel = option.projectName.map { AppLocale.string("\(compacted), project \($0)") } ?? compacted
                     if index > 0 {
                         Divider().overlay(Palette.line).padding(.leading, 54)
                     }
@@ -1637,17 +1642,17 @@ struct NewSessionCrewPickerView: View {
 
     var body: some View {
         NewSessionPickerScaffold(
-            title: "Crew",
+            title: AppLocale.string("Crew"),
             computerName: host.computer.name,
             kindID: "crew",
-            searchPrompt: "Search crews…",
+            searchPrompt: AppLocale.string("Search crews…"),
             query: $query
         ) {
             if !trimmedQuery.isEmpty {
                 if matches.isEmpty {
                     PickerEmptySearchState(
-                        headline: "No crews match this search.",
-                        detail: "Try another crew name or @handle.",
+                        headline: AppLocale.string("No crews match this search."),
+                        detail: AppLocale.string("Try another crew name or @handle."),
                         identifierPrefix: "new.picker.crew"
                     ) {
                         query = ""
@@ -1655,7 +1660,7 @@ struct NewSessionCrewPickerView: View {
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 6) {
-                            PickerSectionHeader(title: "Matches", count: matches.count)
+                            PickerSectionHeader(title: AppLocale.string("Matches"), count: matches.count)
                             crewPanel(matches, prefix: "new.picker.crew.row")
                         }
                         .padding(.horizontal, 16)
@@ -1674,13 +1679,13 @@ struct NewSessionCrewPickerView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         if showsRecent {
                             VStack(alignment: .leading, spacing: 6) {
-                                PickerSectionHeader(title: "Recent")
+                                PickerSectionHeader(title: AppLocale.string("Recent"))
                                 crewPanel(recentCrews, prefix: "new.picker.crew.recent")
                             }
                         }
 
                         VStack(alignment: .leading, spacing: 6) {
-                            PickerSectionHeader(title: "All crews", count: allCrews.count)
+                            PickerSectionHeader(title: AppLocale.string("All crews"), count: allCrews.count)
                             crewPanel(allCrews, prefix: "new.picker.crew.row")
                         }
                     }
@@ -1938,7 +1943,7 @@ private struct PickerSectionHeader: View {
                 .foregroundStyle(Palette.muted)
             Spacer(minLength: 8)
             if let count {
-                Text("\(count)")
+                Text(verbatim: "\(count)")
                     .foregroundStyle(Palette.muted)
             }
         }
@@ -2017,7 +2022,7 @@ private struct PickerOptionRow<Leading: View>: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityLabel)
-        .accessibilityValue(selected ? "Selected" : "")
+        .accessibilityValue(selected ? AppLocale.string("Selected") : "")
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .accessibilityIdentifier(identifier)
     }

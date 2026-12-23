@@ -226,7 +226,7 @@ struct RelayStabilityTests {
         try await connection.releaseHeldOverviews(throwing: overviewFailure)
         for _ in 0..<200 where host.error == nil { try await Task.sleep(for: .milliseconds(5)) }
         #expect(await connection.heldOverviewCount == 0)
-        #expect(host.error == overviewFailure.localizedDescription)
+        #expect(host.error == overviewFailure.message)
 
         // Detach and re-attach manually after the failed overview: manual attach sends .take.
         terminal.detach()

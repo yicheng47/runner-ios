@@ -12,10 +12,10 @@ struct MissionHeader: Equatable {
     var dimmed: Bool { stopped && glyph != .error && glyph != .interrupted }
     var accessibilityState: String {
         if pendingAskCount >= 2 && glyph != .error {
-            return "\(pendingAskCount) pending questions"
+            return AppLocale.string("\(pendingAskCount) pending questions")
         }
         if let glyph { return glyph.rollupAccessibilityLabel }
-        return stopped ? "Stopped" : ""
+        return stopped ? AppLocale.string("Stopped") : ""
     }
 }
 
@@ -30,9 +30,9 @@ struct MissionViewRow: Identifiable {
 @MainActor extension Hosts {
     func missionViewRows(_ id: MissionID) -> [MissionViewRow] {
         guard let mission = mission(id), let host = computer(id.host) else { return [] }
-        return [MissionViewRow(slot: nil, title: "Feed", detail: host.missionFeedDetail(id.local), header: host.missionHeader(id.local))]
+        return [MissionViewRow(slot: nil, title: AppLocale.string("Feed"), detail: host.missionFeedDetail(id.local), header: host.missionHeader(id.local))]
             + mission.slots.map { slot in
-                MissionViewRow(slot: slot, title: "@" + slot.handle, detail: "\(slot.runtime.rawValue) · \(host.missionAgentState(slot.sessionID.local))", header: host.missionHeader(id.local, session: slot.sessionID.local))
+                MissionViewRow(slot: slot, title: "@" + slot.handle, detail: "\(slot.runtime.displayName) · \(host.missionAgentState(slot.sessionID.local))", header: host.missionHeader(id.local, session: slot.sessionID.local))
             }
     }
 }
@@ -54,7 +54,7 @@ struct MissionViewRow: Identifiable {
             glyph = stopped ? .stopped : nil
         }
         return MissionHeader(
-            viewName: selected.map { "@" + $0.handle } ?? "Feed",
+            viewName: selected.map { "@" + $0.handle } ?? AppLocale.string("Feed"),
             glyph: glyph,
             otherNeedsYou: (selected != nil && !missionIsStopped && pendingCount > 0) || needs.contains { $0.session != session },
             stopped: stopped,
@@ -63,25 +63,28 @@ struct MissionViewRow: Identifiable {
     }
     func missionAgentState(_ session: String) -> String {
         switch statusGlyph(forSession: session, includeUnread: false) {
-        case .error: "Error"
-        case .stopped: "Stopped"
-        case .approval, .answer, .needsYou: "Needs you"
-        case .working: "Working"
-        case .interrupted: "Interrupted"
-        case .idle, .unread, nil: "Idle"
+        case .error: AppLocale.string("Error")
+        case .stopped: AppLocale.string("Stopped")
+        case .approval, .answer, .needsYou: AppLocale.string("Needs you")
+        case .working: AppLocale.string("Working")
+        case .interrupted: AppLocale.string("Interrupted")
+        case .idle, .unread, nil: AppLocale.string("Idle")
         }
     }
     func missionFeedDetail(_ id: String) -> String {
         let members = mission(id)?.members ?? []
-        let agentSummary = "\(members.count) \(members.count == 1 ? "agent" : "agents")"
+        let agentSummary = AppLocale.string("\(members.count) agents")
         let pendingCount = missionStopped(id) ? 0 : pendingQuestions(for: id).count
         if pendingCount > 0 {
-            return "\(agentSummary) · \(pendingCount) pending \(pendingCount == 1 ? "question" : "questions")"
+            let pendingSummary = AppLocale.string("\(pendingCount) pending questions")
+            return "\(agentSummary) · \(pendingSummary)"
         }
         let count = members.filter { member in
             !sessionStopped(member.session) && overview?.sessions[member.session]?.status.effective == .needsYou
         }.count
-        return agentSummary + (count == 0 ? "" : " · \(count) \(count == 1 ? "needs" : "need") you")
+        guard count > 0 else { return agentSummary }
+        let needsSummary = AppLocale.string("\(count) need you")
+        return "\(agentSummary) · \(needsSummary)"
     }
     func missionMenu(_ id: String, session: String? = nil) -> [[MissionAction]] {
         var groups: [[MissionAction]] = []

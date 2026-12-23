@@ -50,7 +50,7 @@ enum TerminalThemeID: String, Codable, CaseIterable, Hashable, Identifiable, Sen
 
     var id: String { rawValue }
     var title: String { rawValue }
-    var modeLabel: String { isLight ? "Light" : "Dark" }
+    var modeLabel: String { isLight ? AppLocale.string("Light") : AppLocale.string("Dark") }
 
     var isLight: Bool {
         switch self {

@@ -5,7 +5,7 @@ import Testing
 import UIKit
 @testable import Runner
 
-private final class DiscoveryStubHTTP: URLProtocol, @unchecked Sendable {
+final class DiscoveryStubHTTP: URLProtocol, @unchecked Sendable {
     typealias Handler = @Sendable (URLRequest) throws -> (Int, Data)
     private static let handlers = OSAllocatedUnfairLock<[String: Handler]>(initialState: [:])
 

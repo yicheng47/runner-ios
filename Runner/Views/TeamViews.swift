@@ -55,7 +55,7 @@ struct TeamListView: View {
                 .uiScaledFont(14, weight: .medium, relativeTo: .subheadline)
                 .foregroundStyle(filterFocused ? Palette.accent : Palette.muted)
                 .accessibilityHidden(true)
-            TextField(isCrews ? "Filter crews…" : "Filter roles…", text: $query)
+            TextField(isCrews ? AppLocale.string("Filter crews…") : AppLocale.string("Filter roles…"), text: $query)
                 .uiFont(.subbody)
                 .foregroundStyle(Palette.text)
                 .focused($filterFocused)
@@ -93,7 +93,7 @@ struct TeamListView: View {
             }
         } else if host.isLoadingCatalog {
             VStack {
-                ProgressView(isCrews ? "Loading crews…" : "Loading roles…")
+                ProgressView(isCrews ? AppLocale.string("Loading crews…") : AppLocale.string("Loading roles…"))
                     .padding(.top, 40)
                 Spacer(minLength: 0)
             }
@@ -103,7 +103,7 @@ struct TeamListView: View {
             VStack(spacing: 12) {
                 Panel(cornerRadius: 20) {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text(isCrews ? "Couldn’t load crews" : "Couldn’t load roles")
+                        Text(isCrews ? AppLocale.string("Couldn’t load crews") : AppLocale.string("Couldn’t load roles"))
                             .uiFont(.subbody, weight: .semibold)
                             .foregroundStyle(Palette.text)
                         Text(catalogError)
@@ -127,7 +127,7 @@ struct TeamListView: View {
             .accessibilityIdentifier("team.error")
         } else if host.state == .connected && host.features.contains("catalog") {
             VStack {
-                ProgressView(isCrews ? "Loading crews…" : "Loading roles…")
+                ProgressView(isCrews ? AppLocale.string("Loading crews…") : AppLocale.string("Loading roles…"))
                     .padding(.top, 40)
                 Spacer(minLength: 0)
             }
@@ -135,7 +135,9 @@ struct TeamListView: View {
             .accessibilityIdentifier("team.loading")
         } else if host.state != .connected {
             VStack(spacing: 8) {
-                Text("Connect to \(host.computer.name) to load \(isCrews ? "crews" : "roles").")
+                Text(isCrews
+                    ? AppLocale.string("Connect to \(host.computer.name) to load crews.")
+                    : AppLocale.string("Connect to \(host.computer.name) to load roles."))
                     .uiFont(.subbody)
                     .foregroundStyle(Palette.secondary)
                     .multilineTextAlignment(.center)
@@ -230,6 +232,7 @@ struct TeamListView: View {
         .frame(minHeight: rowMinHeight)
         .contentShape(Rectangle())
 
+        let label = "\(crew.name), \(handles)"
         return Group {
             if canOpen {
                 Button {
@@ -244,7 +247,7 @@ struct TeamListView: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(crew.name), \(handles)")
+        .accessibilityLabel(label)
         .accessibilityIdentifier("team.crew.\(host.computer.id).\(crew.id)")
     }
 
@@ -280,11 +283,12 @@ struct TeamListView: View {
         .frame(minHeight: rowMinHeight)
         .contentShape(Rectangle())
 
+        let label = subtitle.isEmpty ? role.name : "\(role.name), \(subtitle)"
         return Group {
             if canOpen {
                 Button {
                     filterFocused = false
-                    open(.role(RoleID(host: hostID, local: role.id), backLabel: "Roles"))
+                    open(.role(RoleID(host: hostID, local: role.id), backLabel: AppLocale.string("Roles")))
                 } label: {
                     rowBody
                 }
@@ -294,7 +298,7 @@ struct TeamListView: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(subtitle.isEmpty ? role.name : "\(role.name), \(subtitle)")
+        .accessibilityLabel(label)
         .accessibilityIdentifier("team.role.\(host.computer.id).\(role.id)")
     }
 
@@ -305,13 +309,13 @@ struct TeamListView: View {
                     .uiScaledFont(28, weight: .medium, relativeTo: .title2)
                     .foregroundStyle(Palette.muted)
                     .accessibilityHidden(true)
-                Text(isCrews ? "No crews on \(host.computer.name)" : "No roles on \(host.computer.name)")
+                Text(isCrews ? AppLocale.string("No crews on \(host.computer.name)") : AppLocale.string("No roles on \(host.computer.name)"))
                     .uiFont(.subbody, weight: .semibold)
                     .foregroundStyle(Palette.text)
                     .multilineTextAlignment(.center)
                 Text(isCrews
-                    ? "Create crews in Runner on desktop to browse or start missions here."
-                    : "Create roles in Runner on desktop to browse or start chats here.")
+                    ? AppLocale.string("Create crews in Runner on desktop to browse or start missions here.")
+                    : AppLocale.string("Create roles in Runner on desktop to browse or start chats here."))
                     .uiFont(.meta)
                     .foregroundStyle(Palette.secondary)
                     .multilineTextAlignment(.center)
@@ -328,7 +332,7 @@ struct TeamListView: View {
 
     private var zeroMatchState: some View {
         VStack(spacing: 12) {
-            Text(isCrews ? "No crews match \"\(trimmedQuery)\"" : "No roles match \"\(trimmedQuery)\"")
+            Text(isCrews ? AppLocale.string("No crews match \"\(trimmedQuery)\"") : AppLocale.string("No roles match \"\(trimmedQuery)\""))
                 .uiFont(.subbody, weight: .medium)
                 .foregroundStyle(Palette.secondary)
                 .multilineTextAlignment(.center)
@@ -416,7 +420,7 @@ private struct TeamCopyButton: View {
             HStack(spacing: 4) {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
                     .uiScaledFont(11, weight: .semibold, relativeTo: .caption)
-                Text(copied ? "Copied" : "Copy")
+                Text(copied ? AppLocale.string("Copied") : AppLocale.string("Copy"))
                     .uiFont(.badge, weight: .semibold)
             }
             .foregroundStyle(Palette.accent)
@@ -425,7 +429,7 @@ private struct TeamCopyButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(copied ? "Copied system prompt" : "Copy system prompt")
+        .accessibilityLabel(copied ? AppLocale.string("Copied system prompt") : AppLocale.string("Copy system prompt"))
         .accessibilityIdentifier(identifier)
     }
 }
@@ -502,7 +506,7 @@ struct CrewDetailView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                TeamBackPill(label: "Crews", identifier: "crew.back") { dismiss() }
+                TeamBackPill(label: AppLocale.string("Crews"), identifier: "crew.back") { dismiss() }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16)
@@ -553,7 +557,7 @@ struct CrewDetailView: View {
                         if let detail {
                             if let conventions = TeamCatalog.nonEmpty(detail.conventions) {
                                 VStack(alignment: .leading, spacing: 8) {
-                                    TeamSectionHeader(title: "CONVENTIONS")
+                                    TeamSectionHeader(title: AppLocale.string("CONVENTIONS"))
                                     Panel(cornerRadius: 20) {
                                         Text(conventions)
                                             .uiFont(.subbody)
@@ -567,7 +571,7 @@ struct CrewDetailView: View {
                             }
 
                             VStack(alignment: .leading, spacing: 8) {
-                                TeamSectionHeader(title: "SLOTS · \(detail.slots.count)")
+                                TeamSectionHeader(title: AppLocale.string("SLOTS · \(detail.slots.count)"))
                                 if detail.slots.isEmpty {
                                     Panel(cornerRadius: 20) {
                                         Text("No slots configured.")
@@ -643,7 +647,7 @@ struct CrewDetailView: View {
                     .uiFont(.title2, weight: .bold)
                     .foregroundStyle(Palette.text)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("\(slotCount) \(slotCount == 1 ? "slot" : "slots") · \(hostName)")
+                Text(verbatim: "\(AppLocale.string("\(slotCount) slots")) · \(hostName)")
                     .uiFont(.meta)
                     .foregroundStyle(Palette.secondary)
             }
@@ -716,7 +720,7 @@ struct CrewDetailView: View {
     private func errorCard(_ message: String, retryable: Bool) -> some View {
         Panel(cornerRadius: 20) {
             VStack(alignment: .leading, spacing: 10) {
-                Text(notFound ? "Crew not found" : "Couldn’t load crew")
+                Text(notFound ? AppLocale.string("Crew not found") : AppLocale.string("Couldn’t load crew"))
                     .uiFont(.subbody, weight: .semibold)
                     .foregroundStyle(Palette.text)
                 Text(message)
@@ -885,15 +889,15 @@ struct SlotDetailView: View {
                         .accessibilityIdentifier("slot.header")
 
                         VStack(alignment: .leading, spacing: 8) {
-                            TeamSectionHeader(title: "BASE ROLE")
+                            TeamSectionHeader(title: AppLocale.string("BASE ROLE"))
                             baseRoleCard(host: host, slotHandle: handle)
                         }
 
                         VStack(alignment: .leading, spacing: 8) {
-                            TeamSectionHeader(title: "EFFECTIVE CONFIGURATION")
+                            TeamSectionHeader(title: AppLocale.string("EFFECTIVE CONFIGURATION"))
                             Panel(cornerRadius: 20) {
                                 TeamConfigRow(
-                                    title: "Runtime",
+                                    title: AppLocale.string("Runtime"),
                                     value: config.runtimeField.value,
                                     isOverridden: config.runtimeField.isOverridden,
                                     mutedValue: !config.runtimeField.isOverridden
@@ -902,14 +906,14 @@ struct SlotDetailView: View {
                                 }
                                 Palette.line.frame(height: 1)
                                 TeamConfigRow(
-                                    title: "Model",
+                                    title: AppLocale.string("Model"),
                                     value: config.modelField.value,
                                     isOverridden: config.modelField.isOverridden,
                                     mutedValue: !config.modelField.isOverridden
                                 )
                                 Palette.line.frame(height: 1)
                                 TeamConfigRow(
-                                    title: "Effort",
+                                    title: AppLocale.string("Effort"),
                                     value: config.effortField.value,
                                     isOverridden: config.effortField.isOverridden,
                                     mutedValue: !config.effortField.isOverridden
@@ -917,7 +921,7 @@ struct SlotDetailView: View {
                                 if let speedField = config.speedField {
                                     Palette.line.frame(height: 1)
                                     TeamConfigRow(
-                                        title: "Speed",
+                                        title: AppLocale.string("Speed"),
                                         value: speedField.value,
                                         isOverridden: speedField.isOverridden,
                                         mutedValue: !speedField.isOverridden
@@ -926,7 +930,7 @@ struct SlotDetailView: View {
                                 if let permissionField = config.permissionModeField {
                                     Palette.line.frame(height: 1)
                                     TeamConfigRow(
-                                        title: "Permission mode",
+                                        title: AppLocale.string("Permission mode"),
                                         value: permissionField.value,
                                         isOverridden: permissionField.isOverridden,
                                         mutedValue: !permissionField.isOverridden
@@ -955,7 +959,7 @@ struct SlotDetailView: View {
 
                         if let prompt = TeamCatalog.meaningfulPrompt(roleLoader.role?.systemPrompt) {
                             VStack(alignment: .leading, spacing: 8) {
-                                TeamSectionHeader(title: "SYSTEM PROMPT · FROM ROLE") {
+                                TeamSectionHeader(title: AppLocale.string("SYSTEM PROMPT · FROM ROLE")) {
                                     TeamCopyButton(copied: copiedPrompt, identifier: "slot.copyPrompt") {
                                         copyPrompt(prompt)
                                     }
@@ -993,7 +997,7 @@ struct SlotDetailView: View {
         let roleName = roleLoader.role?.name ?? catalogRole?.name ?? slot.role
         let roleHandle = TeamCatalog.cleanHandle(roleLoader.role?.handle ?? catalogRole?.handle ?? slot.role)
         let subtitle = roleLoader.notFound
-            ? (roleLoader.error ?? "Role not found on \(host.computer.name)")
+            ? (roleLoader.error ?? AppLocale.string("Role not found on \(host.computer.name)"))
             : TeamCatalog.baseRoleSubtitle(role: roleLoader.role, catalogRole: catalogRole, in: host.catalog)
         let canPushRole = roleLoader.canOpenRole(on: host)
 
@@ -1101,7 +1105,7 @@ struct RoleDetailView: View {
                                         .foregroundStyle(Palette.text)
                                         .fixedSize(horizontal: false, vertical: true)
                                     HStack(spacing: 8) {
-                                        Text("@\(handle)")
+                                        Text(verbatim: "@\(handle)")
                                             .uiFont(.badge, weight: .semibold, design: .monospaced)
                                             .foregroundStyle(Palette.text)
                                             .padding(.horizontal, 7)
@@ -1152,7 +1156,7 @@ struct RoleDetailView: View {
                             executionSection(detail, host: host)
                             if let prompt = TeamCatalog.meaningfulPrompt(detail.systemPrompt) {
                                 VStack(alignment: .leading, spacing: 8) {
-                                    TeamSectionHeader(title: "SYSTEM PROMPT") {
+                                    TeamSectionHeader(title: AppLocale.string("SYSTEM PROMPT")) {
                                         TeamCopyButton(copied: copiedPrompt, identifier: "role.copyPrompt") {
                                             copyPrompt(prompt)
                                         }
@@ -1224,29 +1228,29 @@ struct RoleDetailView: View {
 
     private func configurationSection(_ detail: Companion.RoleDetail, host: HostStore) -> some View {
         let runtimeLabel = TeamCatalog.runtimeLabel(detail.runtime, in: host.catalog)
-        let modelLabel = TeamCatalog.modelLabel(detail.model, runtime: detail.runtime, in: host.catalog) ?? "Default"
-        let effortLabel = TeamCatalog.effortDetailLabel(detail.effort, runtime: detail.runtime, in: host.catalog) ?? "Default"
+        let modelLabel = TeamCatalog.modelLabel(detail.model, runtime: detail.runtime, in: host.catalog) ?? AppLocale.string("Default")
+        let effortLabel = TeamCatalog.effortDetailLabel(detail.effort, runtime: detail.runtime, in: host.catalog) ?? AppLocale.string("Default")
         let speedLabel = TeamCatalog.speedDetailLabel(detail.speed)
         let showSpeed = speedLabel != nil || TeamCatalog.runtimeSupportsSpeed(detail.runtime, in: host.catalog)
         let permissionLabel = TeamCatalog.permissionModeLabel(detail.permissionMode)
 
         return VStack(alignment: .leading, spacing: 8) {
-            TeamSectionHeader(title: "CONFIGURATION")
+            TeamSectionHeader(title: AppLocale.string("CONFIGURATION"))
             Panel(cornerRadius: 20) {
-                TeamConfigRow(title: "Runtime", value: runtimeLabel) {
+                TeamConfigRow(title: AppLocale.string("Runtime"), value: runtimeLabel) {
                     RuntimeMark(runtime: Runtime(key: detail.runtime), size: 18)
                 }
                 Palette.line.frame(height: 1)
-                TeamConfigRow(title: "Model", value: modelLabel)
+                TeamConfigRow(title: AppLocale.string("Model"), value: modelLabel)
                 Palette.line.frame(height: 1)
-                TeamConfigRow(title: "Effort", value: effortLabel)
+                TeamConfigRow(title: AppLocale.string("Effort"), value: effortLabel)
                 if showSpeed {
                     Palette.line.frame(height: 1)
-                    TeamConfigRow(title: "Speed", value: speedLabel ?? "Default")
+                    TeamConfigRow(title: AppLocale.string("Speed"), value: speedLabel ?? AppLocale.string("Default"))
                 }
                 if let permissionLabel {
                     Palette.line.frame(height: 1)
-                    TeamConfigRow(title: "Permission mode", value: permissionLabel)
+                    TeamConfigRow(title: AppLocale.string("Permission mode"), value: permissionLabel)
                 }
             }
             .accessibilityIdentifier("role.config")
@@ -1258,7 +1262,7 @@ struct RoleDetailView: View {
         let workingDir = TeamCatalog.nonEmpty(detail.workingDir).map { SessionPlace.compact($0, home: host.homeFolder) }
         if !commandText.isEmpty || workingDir != nil {
             VStack(alignment: .leading, spacing: 8) {
-                TeamSectionHeader(title: "EXECUTION")
+                TeamSectionHeader(title: AppLocale.string("EXECUTION"))
                 Panel(cornerRadius: 20) {
                     if !commandText.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
@@ -1302,7 +1306,7 @@ struct RoleDetailView: View {
     private func errorCard(_ message: String, retryable: Bool) -> some View {
         Panel(cornerRadius: 20) {
             VStack(alignment: .leading, spacing: 10) {
-                Text(notFound ? "Role not found" : "Couldn’t load role")
+                Text(notFound ? AppLocale.string("Role not found") : AppLocale.string("Couldn’t load role"))
                     .uiFont(.subbody, weight: .semibold)
                     .foregroundStyle(Palette.text)
                 Text(message)

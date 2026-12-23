@@ -465,29 +465,33 @@ import UIKit
         #expect(hosts.openQuestion(for: id)?.id.local == "second")
     }
     @Test func anOpenAskOlderThanTheFirstPageSurfacesOffPageUntilExplicitLoadOlder() async throws {
-        let earlier = "2026-10-25T07:00:00Z"
-        var entries = try (0..<250).map { try entry(String(format: "e%03d", $0), kind: "message", text: "m\($0)", from: "lead", ts: earlier) }
-        entries[120] = try entry("e120", kind: "ask", text: "Old?", from: "lead", question: "old", choices: ["A", "B"], ts: earlier)
-        let account = try await started(asks: [.init(question: "old", from: "lead", prompt: "Old?", choices: ["A", "B"])], feeds: ["562": .init(entries: entries, before: nil)])
-        let hosts = account.hosts, connection = account.connection(mac), host = try #require(hosts.computer(mac))
-        defer { account.finish() }
-        await host.loadFeed("562")
-        // Initial load fetches only 1 page without unbounded auto-paging; off-page ask surfaces immediately with time == nil.
-        #expect(hosts.feeds[id]?.count == 100 && host.feedBefore["562"] == "e150")
-        let pending = hosts.pendingQuestions(for: id)
-        #expect(pending.count == 1 && pending[0].id.local == "old" && pending[0].isOffPage && pending[0].time == nil)
-        // Explicit olderFeed pages in e120 on demand and transitions the pending ask from off-page to loaded.
-        await host.olderFeed("562")
-        var feed = try #require(hosts.feeds[id])
-        #expect(feed.count == 200 && host.feedBefore["562"] == "e050")
-        #expect(feed.firstIndex { $0.ask?.question.local == "old" } == 70 && feed[70].ask?.open == true && feed[70].time == "07:00")
-        #expect(hosts.pendingQuestions(for: id).first?.feedEventID == feed[70].id)
-        await connection.push(.feedAppended(.init(mission: "562", entries: [try entry("e250", kind: "message", text: "Newest", from: "coder", ts: earlier)])))
-        #expect(hosts.feeds[id]?.last?.text == "Newest")
-        #expect(await hosts.answer(.init(host: mac, local: "old"), choice: "B"))
-        feed = try #require(hosts.feeds[id])
-        #expect(hosts.openQuestion(for: id) == nil)
-        #expect(feed[70].ask?.open == false && feed[70].ask?.answer == "B" && feed.last?.text == "Newest")
+        try await AppLocale.$timeZoneOverride.withValue(TimeZone(secondsFromGMT: 0)!) {
+            try await AppLocale.$override.withValue(Locale(identifier: "en_GB")) {
+                let earlier = "2026-10-25T07:00:00Z"
+                var entries = try (0..<250).map { try entry(String(format: "e%03d", $0), kind: "message", text: "m\($0)", from: "lead", ts: earlier) }
+                entries[120] = try entry("e120", kind: "ask", text: "Old?", from: "lead", question: "old", choices: ["A", "B"], ts: earlier)
+                let account = try await started(asks: [.init(question: "old", from: "lead", prompt: "Old?", choices: ["A", "B"])], feeds: ["562": .init(entries: entries, before: nil)])
+                let hosts = account.hosts, connection = account.connection(mac), host = try #require(hosts.computer(mac))
+                defer { account.finish() }
+                await host.loadFeed("562")
+                // Initial load fetches only 1 page without unbounded auto-paging; off-page ask surfaces immediately with time == nil.
+                #expect(hosts.feeds[id]?.count == 100 && host.feedBefore["562"] == "e150")
+                let pending = hosts.pendingQuestions(for: id)
+                #expect(pending.count == 1 && pending[0].id.local == "old" && pending[0].isOffPage && pending[0].time == nil)
+                // Explicit olderFeed pages in e120 on demand and transitions the pending ask from off-page to loaded.
+                await host.olderFeed("562")
+                var feed = try #require(hosts.feeds[id])
+                #expect(feed.count == 200 && host.feedBefore["562"] == "e050")
+                #expect(feed.firstIndex { $0.ask?.question.local == "old" } == 70 && feed[70].ask?.open == true && feed[70].time == "07:00")
+                #expect(hosts.pendingQuestions(for: id).first?.feedEventID == feed[70].id)
+                await connection.push(.feedAppended(.init(mission: "562", entries: [try entry("e250", kind: "message", text: "Newest", from: "coder", ts: earlier)])))
+                #expect(hosts.feeds[id]?.last?.text == "Newest")
+                #expect(await hosts.answer(.init(host: mac, local: "old"), choice: "B"))
+                feed = try #require(hosts.feeds[id])
+                #expect(hosts.openQuestion(for: id) == nil)
+                #expect(feed[70].ask?.open == false && feed[70].ask?.answer == "B" && feed.last?.text == "Newest")
+            }
+        }
     }
     @Test func explicitOlderFeedStopsAtTheStartOfTheFeed() async throws {
         let entries = try (0..<150).map { try entry(String(format: "e%03d", $0), kind: "message", text: "m\($0)", from: "lead") }
@@ -3547,52 +3551,56 @@ import UIKit
     }
 
     @Test func feedPageGoalRendersAfterMissionStartPreservesAcrossOlderFeedAndIgnoresBlankGoal() async throws {
-        var entries: [Companion.FeedEntry] = [
-            try signalEntry("e000", signal: "mission_start", payload: .object(["title": .string("Ship #10")]), from: "system", ts: "2026-12-23T01:00:00Z")
-        ]
-        for i in 1...110 {
-            let ts = String(format: "2026-12-23T01:%02d:%02dZ", i / 60, i % 60)
-            entries.append(try entry(String(format: "e%03d", i), kind: "message", text: "Message \(i)", from: "coder", ts: ts))
+        try await AppLocale.$timeZoneOverride.withValue(TimeZone(secondsFromGMT: 0)!) {
+            try await AppLocale.$override.withValue(Locale(identifier: "en_GB")) {
+                var entries: [Companion.FeedEntry] = [
+                    try signalEntry("e000", signal: "mission_start", payload: .object(["title": .string("Ship #10")]), from: "system", ts: "2026-12-23T01:00:00Z")
+                ]
+                for i in 1...110 {
+                    let ts = String(format: "2026-12-23T01:%02d:%02dZ", i / 60, i % 60)
+                    entries.append(try entry(String(format: "e%03d", i), kind: "message", text: "Message \(i)", from: "coder", ts: ts))
+                }
+                // Page 1 has entries e011..e110 (no mission_start yet) and carries FeedPage.goal; olderFeed has mission_start with goal == nil.
+                let account = try await started(
+                    asks: [],
+                    feeds: ["562": .init(goal: "  Verify mission feed goal and lifecycle.  ", entries: entries, before: nil)]
+                )
+                let host = try #require(account.hosts.computer(mac))
+                let hosts = account.hosts
+                defer { account.finish() }
+
+                await host.loadFeed("562")
+                #expect(host.feedGoals["562"] == "Verify mission feed goal and lifecycle.")
+                #expect(hosts.feed(for: id).contains { $0.kind == "GOAL" } == false)
+
+                // Loading older page must preserve FeedPage.goal and insert the GOAL row right after mission_start with its timestamp.
+                await host.olderFeed("562")
+                #expect(host.feedGoals["562"] == "Verify mission feed goal and lifecycle.")
+                let feed = hosts.feed(for: id)
+                #expect(feed.count == 112)
+                #expect(feed[0].kind == "SIGNAL" && feed[0].text == "Mission started: Ship #10")
+                #expect(feed[1].kind == "GOAL" && feed[1].id.local == "e000:goal" && feed[1].text == "Verify mission feed goal and lifecycle." && feed[1].time == "01:00")
+
+                // When FeedPage.goal is present, a legacy mission_goal signal does not duplicate as a message row.
+                await account.connection(mac).push(.feedAppended(.init(mission: "562", entries: [
+                    try signalEntry("e200", signal: "mission_goal", payload: .object(["text": .string("Duplicate legacy goal")]), ts: "2026-12-23T02:00:00Z")
+                ])))
+                #expect(hosts.feed(for: id).last?.kind == "SIGNAL")
+
+                // Blank FeedPage.goal never emits an empty goal row.
+                let blankAccount = try await started(
+                    asks: [],
+                    feeds: ["562": .init(goal: "   \n\t ", entries: [
+                        try signalEntry("s0", signal: "mission_start", payload: .object(["title": .string("No goal")]), from: "system", ts: "2026-12-23T01:00:00Z")
+                    ], before: nil)]
+                )
+                defer { blankAccount.finish() }
+                let blankHost = try #require(blankAccount.hosts.computer(mac))
+                await blankHost.loadFeed("562")
+                #expect(blankHost.feedGoals["562"] == nil)
+                #expect(blankAccount.hosts.feed(for: id).map(\.kind) == ["SIGNAL"])
+            }
         }
-        // Page 1 has entries e011..e110 (no mission_start yet) and carries FeedPage.goal; olderFeed has mission_start with goal == nil.
-        let account = try await started(
-            asks: [],
-            feeds: ["562": .init(goal: "  Verify mission feed goal and lifecycle.  ", entries: entries, before: nil)]
-        )
-        let host = try #require(account.hosts.computer(mac))
-        let hosts = account.hosts
-        defer { account.finish() }
-
-        await host.loadFeed("562")
-        #expect(host.feedGoals["562"] == "Verify mission feed goal and lifecycle.")
-        #expect(hosts.feed(for: id).contains { $0.kind == "GOAL" } == false)
-
-        // Loading older page must preserve FeedPage.goal and insert the GOAL row right after mission_start with its timestamp.
-        await host.olderFeed("562")
-        #expect(host.feedGoals["562"] == "Verify mission feed goal and lifecycle.")
-        let feed = hosts.feed(for: id)
-        #expect(feed.count == 112)
-        #expect(feed[0].kind == "SIGNAL" && feed[0].text == "Mission started: Ship #10")
-        #expect(feed[1].kind == "GOAL" && feed[1].id.local == "e000:goal" && feed[1].text == "Verify mission feed goal and lifecycle." && feed[1].time == "01:00")
-
-        // When FeedPage.goal is present, a legacy mission_goal signal does not duplicate as a message row.
-        await account.connection(mac).push(.feedAppended(.init(mission: "562", entries: [
-            try signalEntry("e200", signal: "mission_goal", payload: .object(["text": .string("Duplicate legacy goal")]), ts: "2026-12-23T02:00:00Z")
-        ])))
-        #expect(hosts.feed(for: id).last?.kind == "SIGNAL")
-
-        // Blank FeedPage.goal never emits an empty goal row.
-        let blankAccount = try await started(
-            asks: [],
-            feeds: ["562": .init(goal: "   \n\t ", entries: [
-                try signalEntry("s0", signal: "mission_start", payload: .object(["title": .string("No goal")]), from: "system", ts: "2026-12-23T01:00:00Z")
-            ], before: nil)]
-        )
-        defer { blankAccount.finish() }
-        let blankHost = try #require(blankAccount.hosts.computer(mac))
-        await blankHost.loadFeed("562")
-        #expect(blankHost.feedGoals["562"] == nil)
-        #expect(blankAccount.hosts.feed(for: id).map(\.kind) == ["SIGNAL"])
     }
 
     @Test func chronologicalQuestionLifecycleFoldingHandlesNotesPartialPagesReopenWithdrawReplaceAndUnknownStatus() async throws {
@@ -3766,43 +3774,47 @@ import UIKit
     }
 
     @Test func foldingIsAuthoritativeAcrossOverviewRacesAndOffPageAsksHaveNoFabricatedTime() async throws {
-        // Overview has an off-page ask ("q-offpage") plus a loaded ask ("q-loaded").
-        let offPage = Companion.Ask(question: "q-offpage", from: "lead", prompt: "Earlier page ask?", choices: ["A", "B"])
-        let loaded = Companion.Ask(question: "q-loaded", from: "coder", prompt: "Loaded ask?", choices: nil)
-        let account = try await started(asks: [offPage, loaded])
-        let hosts = account.hosts
-        let connection = account.connection(mac)
-        defer { account.finish() }
+        try await AppLocale.$timeZoneOverride.withValue(TimeZone(secondsFromGMT: 0)!) {
+            try await AppLocale.$override.withValue(Locale(identifier: "en_GB")) {
+                // Overview has an off-page ask ("q-offpage") plus a loaded ask ("q-loaded").
+                let offPage = Companion.Ask(question: "q-offpage", from: "lead", prompt: "Earlier page ask?", choices: ["A", "B"])
+                let loaded = Companion.Ask(question: "q-loaded", from: "coder", prompt: "Loaded ask?", choices: nil)
+                let account = try await started(asks: [offPage, loaded])
+                let hosts = account.hosts
+                let connection = account.connection(mac)
+                defer { account.finish() }
 
-        // Loaded feed has q-loaded plus a brand-new q-ahead that overview hasn't pushed yet.
-        await connection.push(.feedAppended(.init(mission: "562", entries: [
-            try entry("e1", kind: "ask", text: "Loaded ask?", from: "coder", question: "q-loaded", choices: nil, ts: "2026-12-23T01:00:00Z"),
-            try entry("e2", kind: "ask", text: "Ahead of overview?", from: "reviewer", question: "q-ahead", choices: ["Yes"], ts: "2026-12-23T01:05:00Z")
-        ])))
-        let pending1 = hosts.pendingQuestions(for: id)
-        #expect(pending1.map(\.id.local) == ["q-offpage", "q-loaded", "q-ahead"])
-        #expect(pending1[0].isOffPage && pending1[0].time == nil)
-        #expect(!pending1[1].isOffPage && pending1[1].time == "01:00")
-        #expect(!pending1[2].isOffPage && pending1[2].time == "01:05")
+                // Loaded feed has q-loaded plus a brand-new q-ahead that overview hasn't pushed yet.
+                await connection.push(.feedAppended(.init(mission: "562", entries: [
+                    try entry("e1", kind: "ask", text: "Loaded ask?", from: "coder", question: "q-loaded", choices: nil, ts: "2026-12-23T01:00:00Z"),
+                    try entry("e2", kind: "ask", text: "Ahead of overview?", from: "reviewer", question: "q-ahead", choices: ["Yes"], ts: "2026-12-23T01:05:00Z")
+                ])))
+                let pending1 = hosts.pendingQuestions(for: id)
+                #expect(pending1.map(\.id.local) == ["q-offpage", "q-loaded", "q-ahead"])
+                #expect(pending1[0].isOffPage && pending1[0].time == nil)
+                #expect(!pending1[1].isOffPage && pending1[1].time == "01:00")
+                #expect(!pending1[2].isOffPage && pending1[2].time == "01:05")
 
-        // feedAppended dismisses q-loaded BEFORE overview removes q-loaded: folding wins and overview does not re-add it.
-        await connection.push(.feedAppended(.init(mission: "562", entries: [
-            try JSONValue.object([
-                "id": .string("e3"), "ts": .string("2026-12-23T01:06:00Z"), "from": .string("human"), "to": .array([]),
-                "kind": .string("questionUpdate"), "question": .string("q-loaded"), "status": .string("dismissed")
-            ]).decode(Companion.FeedEntry.self)
-        ])))
-        #expect(hosts.pendingQuestions(for: id).map(\.id.local) == ["q-offpage", "q-ahead"])
+                // feedAppended dismisses q-loaded BEFORE overview removes q-loaded: folding wins and overview does not re-add it.
+                await connection.push(.feedAppended(.init(mission: "562", entries: [
+                    try JSONValue.object([
+                        "id": .string("e3"), "ts": .string("2026-12-23T01:06:00Z"), "from": .string("human"), "to": .array([]),
+                        "kind": .string("questionUpdate"), "question": .string("q-loaded"), "status": .string("dismissed")
+                    ]).decode(Companion.FeedEntry.self)
+                ])))
+                #expect(hosts.pendingQuestions(for: id).map(\.id.local) == ["q-offpage", "q-ahead"])
 
-        // feedAppended replaces q-offpage BEFORE overview drops q-offpage: q-offpage is suppressed immediately.
-        await connection.push(.feedAppended(.init(mission: "562", entries: [
-            try JSONValue.object([
-                "id": .string("e4"), "ts": .string("2026-12-23T01:07:00Z"), "from": .string("lead"), "to": .array([]),
-                "kind": .string("ask"), "question": .string("q-offpage-v2"), "prompt": .string("Replacement"),
-                "choices": .array([.string("Ok")]), "replaces": .string("q-offpage"), "reason": .string("Updated")
-            ]).decode(Companion.FeedEntry.self)
-        ])))
-        #expect(hosts.pendingQuestions(for: id).map(\.id.local) == ["q-ahead", "q-offpage-v2"])
+                // feedAppended replaces q-offpage BEFORE overview drops q-offpage: q-offpage is suppressed immediately.
+                await connection.push(.feedAppended(.init(mission: "562", entries: [
+                    try JSONValue.object([
+                        "id": .string("e4"), "ts": .string("2026-12-23T01:07:00Z"), "from": .string("lead"), "to": .array([]),
+                        "kind": .string("ask"), "question": .string("q-offpage-v2"), "prompt": .string("Replacement"),
+                        "choices": .array([.string("Ok")]), "replaces": .string("q-offpage"), "reason": .string("Updated")
+                    ]).decode(Companion.FeedEntry.self)
+                ])))
+                #expect(hosts.pendingQuestions(for: id).map(\.id.local) == ["q-ahead", "q-offpage-v2"])
+            }
+        }
     }
 
     @Test func perQuestionMutationSerializationAndConflictRefreshWorkCleanly() async throws {

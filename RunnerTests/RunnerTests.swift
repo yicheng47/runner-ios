@@ -259,7 +259,7 @@ import SwiftUI
         await terminal.drainCommands()
         #expect(!terminal.isAttached)
         #expect(terminal.controller == .none)
-        #expect(terminal.error == failure.localizedDescription)
+        #expect(terminal.error == failure.message)
         let lateReceipt = AppliedMessage()
         terminal.receive(try CompanionFixtures.host("snapshot_final"), applied: lateReceipt)
         await lateReceipt.wait()

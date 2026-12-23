@@ -49,7 +49,7 @@ struct RouteDetailView: View {
     }
     private var adding: Bool { route != .relay && saved == nil }
     private var title: String {
-        adding ? (route == .lan ? "Add local network" : "Add Tailscale") : route.title
+        adding ? (route == .lan ? AppLocale.string("Add local network") : AppLocale.string("Add Tailscale")) : route.title
     }
     private var validation: String? {
         if route == .relay { return nil }
@@ -133,9 +133,19 @@ struct RouteDetailView: View {
                     if adding {
                         Text("Already paired")
                     } else if live {
-                        Text("Connected" + (store.computerLatency(id).map { " · \($0.label)" } ?? ""))
+                        if let latency = store.computerLatency(id) {
+                            Text("Connected · \(latency.label)")
+                        } else {
+                            Text("Connected")
+                        }
                     } else {
-                        Text("\(status.tag?.text ?? "Offline") · \(["First", "Second", "Third"][rank]) in order")
+                        let tagText = status.tag?.text ?? AppLocale.string("Offline")
+                        let rankText = switch rank {
+                        case 0: AppLocale.string("\(tagText) · First in order")
+                        case 1: AppLocale.string("\(tagText) · Second in order")
+                        default: AppLocale.string("\(tagText) · Third in order")
+                        }
+                        Text(rankText)
                     }
                 }
                 .settingsFont(13, relativeTo: .footnote)
@@ -150,14 +160,14 @@ struct RouteDetailView: View {
     private func directSettings(_ host: HostStore) -> some View {
         let name = host.computer.name
         if adding {
-            SettingsSection(title: "From \(name)", detail: true)
+            SettingsSection(title: AppLocale.string("From \(name)"), detail: true)
             RouteScanRow(id: id).disabled(probe != nil)
-            SettingsNote(text: "On \(name), go to Settings → Remote access in Runner and choose Pair a device.")
-            SettingsSection(title: "Or enter an address", detail: true)
+            SettingsNote(text: AppLocale.string("On \(name), go to Settings → Remote access in Runner and choose Pair a device."))
+            SettingsSection(title: AppLocale.string("Or enter an address"), detail: true)
         } else {
             HStack(alignment: .bottom) {
-                SettingsSection(title: editing ? "Edit address" : "Saved address", detail: true)
-                Button(editing ? "Cancel" : "Edit") {
+                SettingsSection(title: editing ? AppLocale.string("Edit address") : AppLocale.string("Saved address"), detail: true)
+                Button(editing ? AppLocale.string("Cancel") : AppLocale.string("Edit")) {
                     if editing { resetDraft() }
                     else {
                         cancelTest()
@@ -175,10 +185,10 @@ struct RouteDetailView: View {
         }
 
         Panel(cornerRadius: 14) {
-            field(.address, title: route == .lan ? "Address" : "Host",
-                  placeholder: route == .lan ? "Local IP or hostname" : "MagicDNS name or IP", value: $address)
+            field(.address, title: route == .lan ? AppLocale.string("Address") : AppLocale.string("Host"),
+                  placeholder: route == .lan ? AppLocale.string("Local IP or hostname") : AppLocale.string("MagicDNS name or IP"), value: $address)
             SettingsSeparator()
-            field(.port, title: "Port", placeholder: String(DirectEndpoint.defaultPort), value: $port)
+            field(.port, title: AppLocale.string("Port"), placeholder: String(DirectEndpoint.defaultPort), value: $port)
             SettingsSeparator()
             testButton
         }
@@ -192,18 +202,20 @@ struct RouteDetailView: View {
         if let validation, !address.isEmpty || !adding {
             SettingsNote(text: validation).accessibilityIdentifier("\(prefix).addressError")
         } else if adding {
-            SettingsNote(text: "Connect this iPhone to the same \(route == .lan ? "local" : "Tailscale") network as \(name) before testing.")
+            SettingsNote(text: route == .lan
+                ? AppLocale.string("Connect this iPhone to the same local network as \(name) before testing.")
+                : AppLocale.string("Connect this iPhone to the same Tailscale network as \(name) before testing."))
         } else if editing {
-            SettingsNote(text: "Runner checks that the new address reaches \(name) before saving it.")
+            SettingsNote(text: AppLocale.string("Runner checks that the new address reaches \(name) before saving it."))
         } else {
             SettingsNote(text: route == .lan
-                ? "If \(name)’s address changes, edit it here or scan a new code. Your pairing stays intact."
-                : "Use a MagicDNS name or Tailscale IP for \(name).")
+                ? AppLocale.string("If \(name)’s address changes, edit it here or scan a new code. Your pairing stays intact.")
+                : AppLocale.string("Use a MagicDNS name or Tailscale IP for \(name)."))
         }
         if !adding {
-            SettingsSection(title: "Update from \(name)", detail: true)
+            SettingsSection(title: AppLocale.string("Update from \(name)"), detail: true)
             RouteScanRow(id: id).disabled(editing || probe != nil).opacity(editing || probe != nil ? 0.45 : 1)
-            SettingsNote(text: "A code or link from \(name) may update several routes. Review the changes before saving.")
+            SettingsNote(text: AppLocale.string("A code or link from \(name) may update several routes. Review the changes before saving."))
         }
     }
 
@@ -243,30 +255,34 @@ struct RouteDetailView: View {
 
     @ViewBuilder
     private func relaySettings(_ host: HostStore) -> some View {
-        let account = store.account.account.flatMap { $0.username.isEmpty ? nil : "@\($0.username) · " } ?? ""
-        SettingsSection(title: "Connection", detail: true)
+        let accountDetail = store.account.account
+            .flatMap { $0.username.isEmpty ? nil : $0.username }
+            .map { AppLocale.string("@\($0) · \(host.computer.name) verified") }
+            ?? AppLocale.string("\(host.computer.name) verified")
+        SettingsSection(title: AppLocale.string("Connection"), detail: true)
         Panel(cornerRadius: 14) {
             Button { store.path.append(.settingsPage(.account)) } label: {
-                SettingsRow(title: "Runner account", detail: "\(account)\(host.computer.name) verified", symbol: "person")
+                SettingsRow(title: AppLocale.string("Runner account"), detail: accountDetail, symbol: "person")
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("host.routes.relay.account")
             SettingsSeparator()
-            SettingsDetailRow(title: "Encryption", value: "End-to-end")
+            SettingsDetailRow(title: AppLocale.string("Encryption"), value: AppLocale.string("End-to-end"))
             SettingsSeparator()
             testButton
         }
         feedback
-        SettingsNote(text: "Runner can connect through relay when your direct connections are unavailable.")
+        SettingsNote(text: AppLocale.string("Runner can connect through relay when your direct connections are unavailable."))
     }
 
     private var testButton: some View {
         let save = adding || editing
         let enabled = probe == nil && validation == nil
+        let label = route == .relay ? AppLocale.string("Test relay") : save ? AppLocale.string("Test & Save") : AppLocale.string("Test connection")
         return Button { test(save: save) } label: {
             HStack(spacing: 10) {
                 if probe != nil { ProgressView() } else { Image(systemName: "waveform.path.ecg") }
-                Text(route == .relay ? "Test relay" : save ? "Test & Save" : "Test connection")
+                Text(label)
                     .settingsFont(15, weight: .semibold)
             }
             .foregroundStyle(enabled ? Palette.accentText : Palette.muted)
@@ -283,10 +299,10 @@ struct RouteDetailView: View {
     private var feedback: some View {
         if let result {
             let text: String = switch result {
-            case .reachable(let ms): "Verified · \(ms) ms"
-            case .identityMismatch: "The address doesn’t match this paired computer."
+            case .reachable(let ms): AppLocale.string("Verified · \(ms) ms")
+            case .identityMismatch: AppLocale.string("The address doesn’t match this paired computer.")
             case .localNetworkDenied: ConnectionState.localNetworkDenied.message
-            case .unreachable(let message), .rejected(let message): message
+            case .unreachable(let message), .rejected(let message), .timedOut(let message): message
             }
             Text(text).settingsFont(13, relativeTo: .footnote)
                 .foregroundStyle(result == .identityMismatch ? Palette.danger : Palette.secondary)

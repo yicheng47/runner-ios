@@ -124,7 +124,7 @@ struct KeyRowSettingsView: View {
             keyRowCapsulePreview
                 .padding(.top, 14)
 
-            SettingsSection(title: "In the row", detail: true)
+            SettingsSection(title: AppLocale.string("In the row"), detail: true)
             Panel(cornerRadius: 14) {
                 if activeKeys.isEmpty {
                     Text("No keys in the row. Tap + below to add up to six.")
@@ -144,7 +144,7 @@ struct KeyRowSettingsView: View {
             .coordinateSpace(name: "keyRowOrder")
 
             if !remainingKeys.isEmpty {
-                SettingsSection(title: "More keys", detail: true)
+                SettingsSection(title: AppLocale.string("More keys"), detail: true)
                 Panel(cornerRadius: 14) {
                     ForEach(Array(remainingKeys.enumerated()), id: \.element.id) { index, role in
                         if index > 0 { SettingsSeparator() }
@@ -153,7 +153,7 @@ struct KeyRowSettingsView: View {
                 }
             }
 
-            SettingsNote(text: "Six keys fit beside ⋯. Agents and shells keep their own row; the ⋯ layer of arrows and ⇤ stays as it is.")
+            SettingsNote(text: AppLocale.string("Six keys fit beside ⋯. Agents and shells keep their own row; the ⋯ layer of arrows and ⇤ stays as it is."))
 
             Panel(cornerRadius: 14) {
                 Button {
@@ -185,7 +185,7 @@ struct KeyRowSettingsView: View {
                     .foregroundStyle(Palette.text)
                     .frame(maxWidth: .infinity, minHeight: capsuleKeyHeight)
             }
-            Text("⋯")
+            Text(verbatim: "⋯")
                 .settingsFont(16, weight: .medium)
                 .foregroundStyle(Palette.secondary)
                 .frame(width: activeKeys.isEmpty ? nil : capsuleKeyHeight, height: capsuleKeyHeight)
@@ -201,7 +201,7 @@ struct KeyRowSettingsView: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Preview of \(selectedKind.title) key row: \(activeKeys.map(\.title).joined(separator: ", "))")
+        .accessibilityLabel(AppLocale.string("Preview of \(selectedKind.title) key row: \(AppLocale.formatList(activeKeys.map(\.title)))"))
         .accessibilityIdentifier("settings.keyRow.preview")
     }
 
@@ -246,11 +246,11 @@ struct KeyRowSettingsView: View {
         .offset(y: dragging ? dragTranslation : 0)
         .zIndex(dragging ? 1 : 0)
         .accessibilityElement(children: .contain)
-        .accessibilityAction(named: "Move up") {
+        .accessibilityAction(named: Text("Move up")) {
             guard index > 0 else { return }
             store.preferences.moveKeys(shell: selectedKind.isShell, from: IndexSet(integer: index), to: index - 1)
         }
-        .accessibilityAction(named: "Move down") {
+        .accessibilityAction(named: Text("Move down")) {
             guard index < count - 1 else { return }
             store.preferences.moveKeys(shell: selectedKind.isShell, from: IndexSet(integer: index), to: index + 2)
         }

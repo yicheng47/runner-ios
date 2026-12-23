@@ -38,10 +38,10 @@ enum HostConnection: String, Sendable {
     case lan, tailscale, relay, offline
     var label: String {
         switch self {
-        case .lan: "LAN"
+        case .lan: AppLocale.string("LAN")
         case .tailscale: "Tailscale"
-        case .relay: "Connected"
-        case .offline: "Offline"
+        case .relay: AppLocale.string("Connected")
+        case .offline: AppLocale.string("Offline")
         }
     }
 }
@@ -105,6 +105,7 @@ enum Runtime: String, Sendable {
         }
     }
     var usesOriginalColors: Bool { self == .antigravity || self == .pi || self == .opencode }
+    var displayName: String { self == .other ? AppLocale.string("Agent") : rawValue }
 }
 
 enum AgentState: Sendable { case needsYou, working, idle, stopped }
@@ -273,6 +274,15 @@ struct PendingMissionQuestion: Identifiable, Equatable, Sendable {
 
 enum InboxSection: String, CaseIterable, Sendable {
     case needsYou = "Needs you", finished = "Finished", working = "Working", idle = "Idle"
+
+    var title: String {
+        switch self {
+        case .needsYou: AppLocale.string("Needs you")
+        case .finished: AppLocale.string("Finished")
+        case .working: AppLocale.string("Working")
+        case .idle: AppLocale.string("Idle")
+        }
+    }
 }
 
 enum InboxDestination: Hashable, Sendable {
@@ -287,6 +297,19 @@ enum SettingsPage: String, Hashable {
     case font = "Font"
     case keyRow = "Key row"
     case licenses = "Open source licenses"
+
+    var title: String {
+        switch self {
+        case .account: AppLocale.string("Account")
+        case .computers: AppLocale.string("Computers")
+        case .appearance: AppLocale.string("Appearance")
+        case .terminal: AppLocale.string("Terminal")
+        case .about: AppLocale.string("About")
+        case .font: AppLocale.string("Font")
+        case .keyRow: AppLocale.string("Key row")
+        case .licenses: AppLocale.string("Open source licenses")
+        }
+    }
 }
 enum AppDestination: Hashable {
     case mission(MissionID)

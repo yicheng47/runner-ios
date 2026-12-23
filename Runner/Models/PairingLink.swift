@@ -70,18 +70,18 @@ enum PairingLinkError: Error, Equatable, Sendable, LocalizedError, CustomStringC
 
     var message: String {
         switch self {
-        case .invalidFormat: "Enter a valid runner://pair link."
-        case .unsupportedVersion: "This pairing link uses an unsupported version."
-        case .invalidFingerprint: "This pairing link has an invalid host fingerprint."
-        case .invalidSecret: "This pairing link has an invalid pairing secret."
-        case .missingRoute: "This pairing link does not include any connection route."
-        case .invalidName: "This pairing link has an invalid computer name."
-        case .invalidLanAddress: "This pairing link has an invalid host address."
-        case .invalidTailscaleAddress: "This pairing link has an invalid host address."
-        case .invalidPort: "This pairing link has an invalid port."
-        case .invalidRelayHostId: "This pairing link has an invalid relay host ID."
-        case .invalidOrigin: "This pairing link has an invalid relay service origin."
-        case .duplicateParameter: "This pairing link has duplicate parameters."
+        case .invalidFormat: AppLocale.string("Enter a valid runner://pair link.")
+        case .unsupportedVersion: AppLocale.string("This pairing link uses an unsupported version.")
+        case .invalidFingerprint: AppLocale.string("This pairing link has an invalid host fingerprint.")
+        case .invalidSecret: AppLocale.string("This pairing link has an invalid pairing secret.")
+        case .missingRoute: AppLocale.string("This pairing link does not include any connection route.")
+        case .invalidName: AppLocale.string("This pairing link has an invalid computer name.")
+        case .invalidLanAddress: AppLocale.string("This pairing link has an invalid host address.")
+        case .invalidTailscaleAddress: AppLocale.string("This pairing link has an invalid host address.")
+        case .invalidPort: AppLocale.string("This pairing link has an invalid port.")
+        case .invalidRelayHostId: AppLocale.string("This pairing link has an invalid relay host ID.")
+        case .invalidOrigin: AppLocale.string("This pairing link has an invalid relay service origin.")
+        case .duplicateParameter: AppLocale.string("This pairing link has duplicate parameters.")
         }
     }
 

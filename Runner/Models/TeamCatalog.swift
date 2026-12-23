@@ -17,7 +17,7 @@ enum TeamCatalog {
 
     static func crewHandlesSummary(_ slots: [Companion.CatalogSlot]) -> String {
         let handles = slots.map { cleanHandle($0.handle) }.filter { !$0.isEmpty }
-        return handles.isEmpty ? "No slots" : handles.joined(separator: " · ")
+        return handles.isEmpty ? AppLocale.string("No slots") : handles.joined(separator: " · ")
     }
 
     static func runtimeLabel(_ key: String, in catalog: Companion.Catalog?) -> String {
@@ -45,18 +45,18 @@ enum TeamCatalog {
 
     static func effortDetailLabel(_ value: String?, runtime: String, in catalog: Companion.Catalog?) -> String? {
         guard let value = nonEmpty(value) else { return nil }
-        if let label = catalog?.runtimes.first(where: { $0.name == runtime })?.efforts.first(where: { $0.value == value })?.label {
+        if let label = nonEmpty(catalog?.runtimes.first(where: { $0.name == runtime })?.efforts.first(where: { $0.value == value })?.label) {
             return label
         }
         switch value.lowercased() {
-        case "xhigh": return "XHigh"
-        case "low": return "Low"
-        case "medium": return "Medium"
-        case "high": return "High"
-        case "max": return "Max"
-        case "ultra": return "Ultra"
-        case "minimal": return "Minimal"
-        case "none": return "None"
+        case "xhigh": return AppLocale.string(LocalizedStringResource("effort.xhigh", defaultValue: "XHigh", comment: "Extra high reasoning effort"))
+        case "low": return AppLocale.string(LocalizedStringResource("effort.low", defaultValue: "Low", comment: "Low reasoning effort"))
+        case "medium": return AppLocale.string(LocalizedStringResource("effort.medium", defaultValue: "Medium", comment: "Medium reasoning effort"))
+        case "high": return AppLocale.string(LocalizedStringResource("effort.high", defaultValue: "High", comment: "High reasoning effort"))
+        case "max": return AppLocale.string(LocalizedStringResource("effort.max", defaultValue: "Max", comment: "Max reasoning effort"))
+        case "ultra": return AppLocale.string(LocalizedStringResource("effort.ultra", defaultValue: "Ultra", comment: "Ultra reasoning effort"))
+        case "minimal": return AppLocale.string(LocalizedStringResource("effort.minimal", defaultValue: "Minimal", comment: "Minimal reasoning effort"))
+        case "none": return AppLocale.string(LocalizedStringResource("effort.none", defaultValue: "None", comment: "No reasoning effort"))
         default:
             return value.prefix(1).uppercased() + value.dropFirst()
         }
@@ -64,7 +64,11 @@ enum TeamCatalog {
 
     static func speedDetailLabel(_ value: String?) -> String? {
         guard let value = nonEmpty(value) else { return nil }
-        return value.prefix(1).uppercased() + value.dropFirst()
+        switch value.lowercased() {
+        case "fast": return AppLocale.string(LocalizedStringResource("speed.fast", defaultValue: "Fast", comment: "Fast agent speed"))
+        case "standard": return AppLocale.string(LocalizedStringResource("speed.standard", defaultValue: "Standard", comment: "Standard agent speed"))
+        default: return value.prefix(1).uppercased() + value.dropFirst()
+        }
     }
 
     static func permissionModeLabel(_ value: WireValue<Companion.RolePermissionMode>?) -> String? {
@@ -73,10 +77,10 @@ enum TeamCatalog {
             return value.rawValue
         }
         switch known {
-        case .default: return "Default"
-        case .acceptEdits: return "Accept edits"
-        case .auto: return "Auto"
-        case .bypass: return "Bypass"
+        case .default: return AppLocale.string("Default")
+        case .acceptEdits: return AppLocale.string("Accept edits")
+        case .auto: return AppLocale.string("Auto")
+        case .bypass: return AppLocale.string(LocalizedStringResource("permission.bypass", defaultValue: "Bypass", comment: "Bypass permission mode"))
         }
     }
 
@@ -156,11 +160,11 @@ enum TeamCatalog {
     ) -> String {
         let roleName = baseRole?.name ?? slot.role
         if slotHasOverride(slot, baseRole: baseRole) {
-            return "Role: \(roleName)"
+            return AppLocale.string("Role: \(roleName)")
         }
-        guard let baseRole else { return "Role: \(roleName)" }
+        guard let baseRole else { return AppLocale.string("Role: \(roleName)") }
         let details = roleListSubtitle(baseRole, in: catalog)
-        return details.isEmpty ? "Role: \(roleName)" : "Role: \(roleName) · \(details)"
+        return details.isEmpty ? AppLocale.string("Role: \(roleName)") : AppLocale.string("Role: \(roleName) · \(details)")
     }
 
     static func formatCommand(command: String, args: [String]) -> String {
@@ -255,22 +259,22 @@ struct EffectiveSlotConfiguration: Equatable, Sendable {
         let speedOverridden = slotSpeed != nil
         let effectiveSpeed = slotSpeed ?? baseSpeed
 
-        let runtimeValue = effectiveRuntimeKey.isEmpty ? "Default" : TeamCatalog.runtimeLabel(effectiveRuntimeKey, in: catalog)
-        let modelValue = TeamCatalog.modelLabel(effectiveModel, runtime: effectiveRuntimeKey, in: catalog) ?? "Default"
-        let effortValue = TeamCatalog.effortDetailLabel(effectiveEffort, runtime: effectiveRuntimeKey, in: catalog) ?? "Default"
+        let runtimeValue = effectiveRuntimeKey.isEmpty ? AppLocale.string("Default") : TeamCatalog.runtimeLabel(effectiveRuntimeKey, in: catalog)
+        let modelValue = TeamCatalog.modelLabel(effectiveModel, runtime: effectiveRuntimeKey, in: catalog) ?? AppLocale.string("Default")
+        let effortValue = TeamCatalog.effortDetailLabel(effectiveEffort, runtime: effectiveRuntimeKey, in: catalog) ?? AppLocale.string("Default")
 
         let speedField: Field?
         if let formattedSpeed = TeamCatalog.speedDetailLabel(effectiveSpeed) {
             speedField = Field(value: formattedSpeed, isOverridden: speedOverridden)
         } else if TeamCatalog.runtimeSupportsSpeed(effectiveRuntimeKey, in: catalog) {
-            speedField = Field(value: "Default", isOverridden: false)
+            speedField = Field(value: AppLocale.string("Default"), isOverridden: false)
         } else {
             speedField = nil
         }
 
         let permissionModeField: Field?
         if runtimeOverridden {
-            permissionModeField = Field(value: "Runtime default", isOverridden: false)
+            permissionModeField = Field(value: AppLocale.string("Runtime default"), isOverridden: false)
         } else if let baseRole, let label = TeamCatalog.permissionModeLabel(baseRole.permissionMode) {
             permissionModeField = Field(value: label, isOverridden: false)
         } else {

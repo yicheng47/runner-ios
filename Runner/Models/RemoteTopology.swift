@@ -219,7 +219,7 @@ struct TopologyLayout: Equatable, Sendable {
                 let isDanger = peer.state == .keyMismatch || peer.state == .badHandshake
                 classified.append((peer, .error(label: shortErrorLabel(peer.state), isDanger: isDanger)))
             } else if let route = peer.liveRoute {
-                let fallbackBadge: String? = peer.isRelayFallback ? "Fallback" : nil
+                let fallbackBadge: String? = peer.isRelayFallback ? AppLocale.string("Fallback") : nil
                 classified.append((peer, .active(route: route, latencyMs: peer.liveLatencyMs, fallbackBadge: fallbackBadge)))
             } else if peer.isOpenSessionsHost && (peer.state == .connecting || peer.state == .reconnecting || peer.state == .connected) {
                 classified.append((peer, .connecting(reconnecting: peer.state == .reconnecting)))
@@ -329,7 +329,7 @@ struct TopologyLayout: Equatable, Sendable {
             phoneBadges.append(.relay)
         }
 
-        let phoneSubtitle: String? = (mode == .relayOnly && input.isCellularOnly) ? "Away · Cellular" : nil
+        let phoneSubtitle: String? = (mode == .relayOnly && input.isCellularOnly) ? AppLocale.string("Away · Cellular") : nil
         let phoneHeight: CGFloat = {
             if !phoneBadges.isEmpty && phoneSubtitle != nil { return 84 }
             if !phoneBadges.isEmpty || phoneSubtitle != nil { return 74 }
@@ -379,8 +379,8 @@ struct TopologyLayout: Equatable, Sendable {
             let frame = CGRect(x: peerX, y: y, width: peerWidth, height: rowHeight)
             let hiddenUnpaired = hiddenItems.filter { !$0.peer.isPaired }.count
             let label = hiddenUnpaired > 0
-                ? "+\(hiddenItems.count) more (\(hiddenUnpaired) pair)"
-                : "+\(hiddenItems.count) more"
+                ? AppLocale.string("+\(hiddenItems.count) more (\(hiddenUnpaired) pair)")
+                : AppLocale.string("+\(hiddenItems.count) more")
             overflowRow = TopologyOverflowRow(
                 hiddenCount: hiddenItems.count,
                 hiddenUnpairedCount: hiddenUnpaired,
@@ -442,15 +442,15 @@ struct TopologyLayout: Equatable, Sendable {
             width: phoneWidth,
             height: phoneHeight
         )
-        let countLabel = pairedCount == 1 ? "1 paired computer offline" : "\(pairedCount) paired computers offline"
+        let countLabel = AppLocale.string("\(pairedCount) paired computers offline")
         return TopologyLayout(
             mode: .allOffline,
-            headerTitle: "This iPhone · All offline",
+            headerTitle: AppLocale.string("This iPhone · All offline"),
             headerSubtitle: countLabel,
             headerTone: .muted,
             phoneBadges: [],
             activePhoneRoute: nil,
-            phoneSubtitle: "No active links right now",
+            phoneSubtitle: AppLocale.string("No active links right now"),
             phoneTone: .muted,
             wellSize: CGSize(width: width, height: wellHeight),
             phoneFrame: phoneFrame,
@@ -486,7 +486,7 @@ struct TopologyLayout: Equatable, Sendable {
         let qrFrame = CGRect(x: slotX, y: startY, width: slotWidth, height: slotHeight)
         slots.append(TopologyEmptySlot(
             action: .scanQR,
-            title: "Scan QR code or paste link",
+            title: AppLocale.string("Scan QR code or paste link"),
             symbol: "qrcode.viewfinder",
             isAccent: true,
             frame: qrFrame
@@ -509,7 +509,7 @@ struct TopologyLayout: Equatable, Sendable {
             let signInFrame = CGRect(x: slotX, y: startY + slotHeight + slotGap, width: slotWidth, height: slotHeight)
             slots.append(TopologyEmptySlot(
                 action: .signIn,
-                title: "Sign in for Runner relay",
+                title: AppLocale.string("Sign in for Runner relay"),
                 symbol: "cloud",
                 isAccent: false,
                 frame: signInFrame
@@ -530,8 +530,10 @@ struct TopologyLayout: Equatable, Sendable {
 
         return TopologyLayout(
             mode: .empty,
-            headerTitle: "This iPhone · No computers",
-            headerSubtitle: input.isSignedIn ? "Scan a QR code or paste a link to add a computer" : "Scan a QR code or sign in to discover hosts",
+            headerTitle: AppLocale.string("This iPhone · No computers"),
+            headerSubtitle: input.isSignedIn
+                ? AppLocale.string("Scan a QR code or paste a link to add a computer")
+                : AppLocale.string("Scan a QR code or sign in to discover hosts"),
             headerTone: .muted,
             phoneBadges: [],
             activePhoneRoute: nil,
@@ -564,7 +566,7 @@ struct TopologyLayout: Equatable, Sendable {
                 kind: kind,
                 edgeStyle: .solidActive,
                 tone: .accent,
-                statusText: "Active · \(route.shortLabel)",
+                statusText: AppLocale.string(LocalizedStringResource("topology.status.active_route", defaultValue: "Active · \(route.shortLabel)", comment: "Active route status on topology node")),
                 statusSymbol: nil,
                 trailingBadge: fallbackBadge,
                 rttLabel: rttText,
@@ -580,7 +582,7 @@ struct TopologyLayout: Equatable, Sendable {
                 kind: kind,
                 edgeStyle: .dashedStandby,
                 tone: .neutral,
-                statusText: reconnecting ? "Reconnecting…" : "Connecting…",
+                statusText: reconnecting ? AppLocale.string("Reconnecting…") : AppLocale.string("Connecting…"),
                 statusSymbol: nil,
                 trailingBadge: nil,
                 rttLabel: nil,
@@ -596,7 +598,7 @@ struct TopologyLayout: Equatable, Sendable {
                 kind: kind,
                 edgeStyle: .dashedStandby,
                 tone: .muted,
-                statusText: "Turned off",
+                statusText: AppLocale.string("Turned off"),
                 statusSymbol: "power",
                 trailingBadge: nil,
                 rttLabel: nil,
@@ -612,7 +614,7 @@ struct TopologyLayout: Equatable, Sendable {
                 kind: kind,
                 edgeStyle: .dashedWarning,
                 tone: .warning,
-                statusText: "Paused",
+                statusText: AppLocale.string("Paused"),
                 statusSymbol: nil,
                 trailingBadge: nil,
                 rttLabel: nil,
@@ -628,9 +630,9 @@ struct TopologyLayout: Equatable, Sendable {
                 kind: kind,
                 edgeStyle: .dottedRevoked,
                 tone: .danger,
-                statusText: "Revoked",
+                statusText: AppLocale.string("Revoked"),
                 statusSymbol: nil,
-                trailingBadge: "Re-pair",
+                trailingBadge: AppLocale.string("Re-pair"),
                 rttLabel: nil,
                 showsStatusDot: true,
                 frame: frame
@@ -644,7 +646,7 @@ struct TopologyLayout: Equatable, Sendable {
                 kind: kind,
                 edgeStyle: .dashedWarning,
                 tone: .warning,
-                statusText: "LAN access off",
+                statusText: AppLocale.string("LAN access off"),
                 statusSymbol: nil,
                 trailingBadge: nil,
                 rttLabel: nil,
@@ -676,7 +678,7 @@ struct TopologyLayout: Equatable, Sendable {
                 kind: kind,
                 edgeStyle: .dashedStandby,
                 tone: .neutral,
-                statusText: "Standby · \(route.shortLabel)",
+                statusText: AppLocale.string("Standby · \(route.shortLabel)"),
                 statusSymbol: nil,
                 trailingBadge: nil,
                 rttLabel: nil,
@@ -692,9 +694,9 @@ struct TopologyLayout: Equatable, Sendable {
                 kind: kind,
                 edgeStyle: .dottedUnpaired,
                 tone: .muted,
-                statusText: "Online · Not paired",
+                statusText: AppLocale.string("Online · Not paired"),
                 statusSymbol: nil,
-                trailingBadge: "Pair",
+                trailingBadge: AppLocale.string("Pair"),
                 rttLabel: nil,
                 showsStatusDot: false,
                 frame: frame
@@ -759,14 +761,14 @@ struct TopologyLayout: Equatable, Sendable {
 
         if revokedCount > 0 || errorCount > 0 || deniedCount > 0 {
             var parts: [String] = []
-            if revokedCount > 0 { parts.append("\(revokedCount) revoked") }
-            if errorCount > 0 { parts.append("\(errorCount) \(errorCount == 1 ? "issue" : "issues")") }
-            if deniedCount > 0 { parts.append("\(deniedCount) local network off") }
-            if standbyCount > 0 { parts.append("\(standbyCount) standby") }
-            if offCount > 0 { parts.append("\(offCount) turned off") }
-            if unpairedCount > 0 { parts.append("\(unpairedCount) unpaired") }
+            if revokedCount > 0 { parts.append(AppLocale.string("\(revokedCount) revoked")) }
+            if errorCount > 0 { parts.append(AppLocale.string("\(errorCount) issues")) }
+            if deniedCount > 0 { parts.append(AppLocale.string("\(deniedCount) local network off")) }
+            if standbyCount > 0 { parts.append(AppLocale.string("\(standbyCount) standby")) }
+            if offCount > 0 { parts.append(AppLocale.string("\(offCount) turned off")) }
+            if unpairedCount > 0 { parts.append(AppLocale.string("\(unpairedCount) unpaired")) }
             return (
-                "This iPhone · Needs attention",
+                AppLocale.string("This iPhone · Needs attention"),
                 parts.joined(separator: " · "),
                 (revokedCount > 0 || dangerError) ? .danger : .warning
             )
@@ -776,34 +778,36 @@ struct TopologyLayout: Equatable, Sendable {
 
         if offCount == classified.count {
             if offlineCount > 0 {
-                return ("This iPhone · No active link", "\(offCount) turned off · \(offlineCount) offline", .muted)
+                let offPart = AppLocale.string("\(offCount) turned off")
+                let offlinePart = AppLocale.string("\(offlineCount) offline")
+                return (AppLocale.string("This iPhone · No active link"), "\(offPart) · \(offlinePart)", .muted)
             }
-            return ("This iPhone · Turned off", "\(offCount) turned off", .muted)
+            return (AppLocale.string("This iPhone · Turned off"), AppLocale.string("\(offCount) turned off"), .muted)
         }
         if mode == .directOnly {
-            var parts = ["No account"]
+            var parts = [AppLocale.string("No account")]
             if let active, case .active(let route, _, _) = active.kind {
-                parts.append("1 \(route.shortLabel)")
+                parts.append(AppLocale.string(LocalizedStringResource("topology.direct_only.active_route", defaultValue: "1 \(route.shortLabel)", comment: "Single active direct route in direct-only topology header, e.g. '1 LAN'")))
             }
             if standbyCount > 0 {
-                parts.append("\(standbyCount) standby")
+                parts.append(AppLocale.string("\(standbyCount) standby"))
             }
-            if offCount > 0 { parts.append("\(offCount) turned off") }
+            if offCount > 0 { parts.append(AppLocale.string("\(offCount) turned off")) }
             if offlineCount > 0 {
-                parts.append("\(offlineCount) offline")
+                parts.append(AppLocale.string("\(offlineCount) offline"))
             }
             let tone: TopologyTone = active == nil ? .neutral : .accent
-            return ("This iPhone · Direct only", parts.joined(separator: " · "), tone)
+            return (AppLocale.string("This iPhone · Direct only"), parts.joined(separator: " · "), tone)
         }
 
         if mode == .relayOnly, let active, case .active(.relay, _, let fallbackBadge) = active.kind {
             var parts: [String] = []
-            parts.append(fallbackBadge != nil ? "1 active (Relay · fallback)" : "1 active (Relay)")
-            if standbyCount > 0 { parts.append("\(standbyCount) standby") }
-            if offCount > 0 { parts.append("\(offCount) turned off") }
-            if unpairedCount > 0 { parts.append("\(unpairedCount) unpaired") }
+            parts.append(fallbackBadge != nil ? AppLocale.string("1 active (Relay · fallback)") : AppLocale.string("1 active (Relay)"))
+            if standbyCount > 0 { parts.append(AppLocale.string("\(standbyCount) standby")) }
+            if offCount > 0 { parts.append(AppLocale.string("\(offCount) turned off")) }
+            if unpairedCount > 0 { parts.append(AppLocale.string("\(unpairedCount) unpaired")) }
             return (
-                "This iPhone · Connected",
+                AppLocale.string("This iPhone · Connected"),
                 parts.joined(separator: " · "),
                 .accent
             )
@@ -811,28 +815,28 @@ struct TopologyLayout: Equatable, Sendable {
 
         if classified.count > maxVisiblePeerRows {
             var parts: [String] = []
-            if active != nil { parts.append("1 active") }
-            if standbyCount > 0 { parts.append("\(standbyCount) standby") }
-            if offCount > 0 { parts.append("\(offCount) turned off") }
-            if unpairedCount > 0 { parts.append("\(unpairedCount) unpaired") }
-            if offlineCount > 0 { parts.append("\(offlineCount) offline") }
-            return ("This iPhone · \(totalCount) computers", parts.joined(separator: " · "), active != nil ? .accent : .neutral)
+            if active != nil { parts.append(AppLocale.string("1 active")) }
+            if standbyCount > 0 { parts.append(AppLocale.string("\(standbyCount) standby")) }
+            if offCount > 0 { parts.append(AppLocale.string("\(offCount) turned off")) }
+            if unpairedCount > 0 { parts.append(AppLocale.string("\(unpairedCount) unpaired")) }
+            if offlineCount > 0 { parts.append(AppLocale.string("\(offlineCount) offline")) }
+            return (AppLocale.string("This iPhone · \(totalCount) computers"), parts.joined(separator: " · "), active != nil ? .accent : .neutral)
         }
 
         var parts: [String] = []
         let tone: TopologyTone
         let title: String
         if let active, case .active(let route, _, _) = active.kind {
-            title = "This iPhone · Connected"
-            parts.append("1 active (\(route.shortLabel))")
+            title = AppLocale.string("This iPhone · Connected")
+            parts.append(AppLocale.string("1 active (\(route.shortLabel))"))
             tone = .accent
         } else {
-            title = standbyCount > 0 ? "This iPhone · Standby" : "This iPhone · Ready"
+            title = standbyCount > 0 ? AppLocale.string("This iPhone · Standby") : AppLocale.string("This iPhone · Ready")
             tone = .neutral
         }
-        if standbyCount > 0 { parts.append("\(standbyCount) standby") }
-        if offCount > 0 { parts.append("\(offCount) turned off") }
-        if unpairedCount > 0 { parts.append("\(unpairedCount) unpaired") }
+        if standbyCount > 0 { parts.append(AppLocale.string("\(standbyCount) standby")) }
+        if offCount > 0 { parts.append(AppLocale.string("\(offCount) turned off")) }
+        if unpairedCount > 0 { parts.append(AppLocale.string("\(unpairedCount) unpaired")) }
         return (title, parts.joined(separator: " · "), tone)
     }
 
@@ -843,44 +847,48 @@ struct TopologyLayout: Equatable, Sendable {
         hasOverflow: Bool
     ) -> (left: String?, right: String?) {
         if mode == .directOnly {
-            return ("Account-free", "Zero cloud hop")
+            return (AppLocale.string("Account-free"), AppLocale.string("Zero cloud hop"))
         }
         if hasRevoked {
-            return ("Tap revoked node →", "QR / Link or PIN")
+            return (AppLocale.string("Tap revoked node →"), AppLocale.string("QR / Link or PIN"))
         }
         if relayIsFallback {
-            return (nil, "Auto-upgrades on Wi-Fi")
+            return (nil, AppLocale.string("Auto-upgrades on Wi-Fi"))
         }
         if hasOverflow {
-            return (nil, "Max \(maxVisiblePeerRows) rows")
+            return (nil, AppLocale.string("Max \(maxVisiblePeerRows) rows"))
         }
-        return (nil, "LAN · TS · Relay")
+        return (nil, AppLocale.string("LAN · TS · Relay"))
     }
 
     static func shortErrorLabel(_ state: ConnectionState) -> String {
         switch state {
-        case .keyMismatch: "Key mismatch"
-        case .badHandshake: "Handshake failed"
-        case .unsupportedVersion: "Update Runner"
-        case .signedOut: "Signed out"
-        case .notFound: "Not on account"
-        case .tooManyChannels: "Too many links"
-        case .busy: "Busy"
-        default: "Connection error"
+        case .keyMismatch: AppLocale.string("Key mismatch")
+        case .badHandshake: AppLocale.string("Handshake failed")
+        case .unsupportedVersion: AppLocale.string("Update Runner")
+        case .signedOut: AppLocale.string("Signed out")
+        case .notFound: AppLocale.string("Not on account")
+        case .tooManyChannels: AppLocale.string("Too many links")
+        case .busy: AppLocale.string("Busy")
+        default: AppLocale.string("Connection error")
         }
     }
 
     static func shortOfflineAge(seen: String?, now: Date) -> String? {
-        guard let seen else { return nil }
-        let plain = ISO8601DateFormatter()
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        guard let date = plain.date(from: seen) ?? fractional.date(from: seen) else { return nil }
+        guard let seen, let date = AppLocale.parseISO8601(seen) else { return nil }
         let minutes = max(0, Int(now.timeIntervalSince(date) / 60))
-        if minutes < 1 { return "now" }
-        if minutes < 60 { return "\(minutes)m" }
-        if minutes < 24 * 60 { return "\(minutes / 60)h" }
-        return "\(minutes / (24 * 60))d"
+        if minutes < 1 {
+            return AppLocale.string(LocalizedStringResource("topology.age.now", defaultValue: "now", comment: "Compact offline age under 1 minute"))
+        }
+        if minutes < 60 {
+            return AppLocale.string(LocalizedStringResource("topology.age.minutes", defaultValue: "\(minutes)m", comment: "Compact offline age in minutes"))
+        }
+        if minutes < 24 * 60 {
+            let hours = minutes / 60
+            return AppLocale.string(LocalizedStringResource("topology.age.hours", defaultValue: "\(hours)h", comment: "Compact offline age in hours"))
+        }
+        let days = minutes / (24 * 60)
+        return AppLocale.string(LocalizedStringResource("topology.age.days", defaultValue: "\(days)d", comment: "Compact offline age in days"))
     }
 }
 
@@ -911,36 +919,37 @@ enum HostLinkPathState: Equatable, Sendable {
     var pillText: String {
         switch self {
         case .activeDirect(let route, let latencyMs):
-            let routeLabel = route == .tailscale ? "TS" : "LAN"
+            let routeLabel = route == .tailscale ? "TS" : AppLocale.string("LAN")
             if let latencyMs {
                 return "\(routeLabel) · \(HostLatency(milliseconds: latencyMs).label)"
             }
             return routeLabel
         case .activeRelay(let latencyMs, _):
+            let relayLabel = AppLocale.string("Relay")
             if let latencyMs {
-                return "Relay · \(HostLatency(milliseconds: latencyMs).label)"
+                return "\(relayLabel) · \(HostLatency(milliseconds: latencyMs).label)"
             }
-            return "Relay"
+            return relayLabel
         case .connecting(let reconnecting, let route):
-            return reconnecting ? "Reconnecting" : route?.shortLabel ?? "Connecting…"
+            return reconnecting ? AppLocale.string("Reconnecting") : route?.shortLabel ?? AppLocale.string("Connecting…")
         case .standby(let route, _):
             switch route {
-            case .lan: return "Standby · LAN"
-            case .tailscale: return "Standby · TS"
-            case .relay: return "Standby · Relay"
+            case .lan: return AppLocale.string("Standby · LAN")
+            case .tailscale: return AppLocale.string("Standby · TS")
+            case .relay: return AppLocale.string("Standby · Relay")
             }
         case .paused:
-            return "Paused"
+            return AppLocale.string("Paused")
         case .localNetworkDenied:
-            return "LAN off"
+            return AppLocale.string("LAN off")
         case .revoked:
-            return "Revoked"
+            return AppLocale.string("Revoked")
         case .error(let label, _):
             return label
         case .turnedOff:
-            return "Turned off"
+            return AppLocale.string("Turned off")
         case .offline:
-            return "Offline"
+            return AppLocale.string("Offline")
         }
     }
 

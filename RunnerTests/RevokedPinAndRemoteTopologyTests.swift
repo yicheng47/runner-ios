@@ -1722,10 +1722,58 @@ struct RevokedPinAndRemoteTopologyTests {
             return connEl?.accessibilityLabel?.localizedCaseInsensitiveContains("identity") == true
         })
     }
+
+    @Test func compactOfflineAgesFormatAcrossThresholdsAndLocales() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func ts(_ secondsAgo: TimeInterval) -> String {
+            ISO8601DateFormatter().string(from: now.addingTimeInterval(-secondsAgo))
+        }
+
+        AppLocale.$override.withValue(Locale(identifier: "en")) {
+            #expect(TopologyLayout.shortOfflineAge(seen: ts(30), now: now) == "now")
+            #expect(TopologyLayout.shortOfflineAge(seen: ts(5 * 60), now: now) == "5m")
+            #expect(TopologyLayout.shortOfflineAge(seen: ts(2 * 3600), now: now) == "2h")
+            #expect(TopologyLayout.shortOfflineAge(seen: ts(3 * 86_400), now: now) == "3d")
+            #expect(TopologyLayout.shortOfflineAge(seen: "2027-01-15T07:59:30.456Z", now: ISO8601DateFormatter().date(from: "2027-01-15T08:00:00Z")!) == "now")
+            #expect(TopologyLayout.shortOfflineAge(seen: nil, now: now) == nil)
+            #expect(TopologyLayout.shortOfflineAge(seen: "not-a-date", now: now) == nil)
+
+            let peer = TopologyPeerInput(
+                id: MockData.mini, name: "Mac mini", symbol: "macmini",
+                isPaired: true, isOpenSessionsHost: false, state: .disconnected,
+                activeRoute: nil, latencyMs: nil, onlineOnRelay: false, hasUsableRelay: true,
+                effectiveRoutes: [.relay], configuredDirectRoutes: [], lastSeenAt: ts(5 * 60), needsYouCount: 0
+            )
+            let layout = TopologyLayout.compute(input: TopologyInput(isSignedIn: true, peers: [peer], now: now), width: 370)
+            #expect(layout.offlinePeers.first?.shortAge == "5m")
+            #expect(layout.offlinePeers.first?.label == "Mac mini · 5m")
+        }
+
+        AppLocale.$override.withValue(Locale(identifier: "zh-Hans")) {
+            #expect(TopologyLayout.shortOfflineAge(seen: ts(30), now: now) == "刚刚")
+            #expect(TopologyLayout.shortOfflineAge(seen: ts(5 * 60), now: now) == "5分钟")
+            #expect(TopologyLayout.shortOfflineAge(seen: ts(2 * 3600), now: now) == "2小时")
+            #expect(TopologyLayout.shortOfflineAge(seen: ts(3 * 86_400), now: now) == "3天")
+            #expect(TopologyLayout.shortOfflineAge(seen: "2027-01-15T07:59:30.456Z", now: ISO8601DateFormatter().date(from: "2027-01-15T08:00:00Z")!) == "刚刚")
+            #expect(TopologyLayout.shortOfflineAge(seen: nil, now: now) == nil)
+            #expect(TopologyLayout.shortOfflineAge(seen: "not-a-date", now: now) == nil)
+
+            let peer = TopologyPeerInput(
+                id: MockData.mini, name: "Mac mini", symbol: "macmini",
+                isPaired: true, isOpenSessionsHost: false, state: .disconnected,
+                activeRoute: nil, latencyMs: nil, onlineOnRelay: false, hasUsableRelay: true,
+                effectiveRoutes: [.relay], configuredDirectRoutes: [], lastSeenAt: ts(5 * 60), needsYouCount: 0
+            )
+            let layout = TopologyLayout.compute(input: TopologyInput(isSignedIn: true, peers: [peer], now: now), width: 370)
+            #expect(layout.offlinePeers.first?.shortAge == "5分钟")
+            #expect(layout.offlinePeers.first?.label == "Mac mini · 5分钟")
+        }
+    }
 }
 
-private actor ActiveRelayProbeScriptedRoute: ChannelRoute {
+actor ActiveRelayProbeScriptedRoute: ChannelRoute {
     private let hostPrivateKey: Data
+    private let features: [String]
     private var records: Records?
     private var frames: [Data] = []
     private var waiter: CheckedContinuation<Data, Error>?
@@ -1734,7 +1782,10 @@ private actor ActiveRelayProbeScriptedRoute: ChannelRoute {
     private(set) var closeCount = 0
     private var answerPings = true
 
-    init(hostPrivateKey: Data) { self.hostPrivateKey = hostPrivateKey }
+    init(hostPrivateKey: Data, features: [String] = ["ping"]) {
+        self.hostPrivateKey = hostPrivateKey
+        self.features = features
+    }
 
     func setAnswerPings(_ value: Bool) { answerPings = value }
 
@@ -1776,7 +1827,7 @@ private actor ActiveRelayProbeScriptedRoute: ChannelRoute {
             records = transport
             switch msg {
             case .hello:
-                let welcome = Companion.HostMessage.welcome(.init(version: 1, name: "Relay Box", runnerVersion: "0.22.0", platform: "macos", features: ["ping"]))
+                let welcome = Companion.HostMessage.welcome(.init(version: 1, name: "Relay Box", runnerVersion: "0.22.0", platform: "macos", features: features))
                 try sendEncrypted(welcome)
             case .ping(let ping):
                 if answerPings {

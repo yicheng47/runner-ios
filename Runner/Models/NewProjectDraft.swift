@@ -122,13 +122,15 @@ struct ProjectDeleteSummary: Equatable, Sendable {
     }
 
     var title: String {
-        guard force else { return "Delete \(projectName)?" }
+        guard force else { return AppLocale.string("Delete \(projectName)?") }
         let running = Self.joinedCounts(chats: runningChats, missions: runningMissions, terminals: runningTerminals)
-        return running.isEmpty ? "Delete \(projectName) and stop running work?" : "Delete \(projectName) and stop \(running)?"
+        return running.isEmpty
+            ? AppLocale.string("Delete \(projectName) and stop running work?")
+            : AppLocale.string("Delete \(projectName) and stop \(running)?")
     }
 
     var button: String {
-        force ? "Stop and Delete" : "Delete Project"
+        force ? AppLocale.string("Stop and Delete") : AppLocale.string("Delete Project")
     }
 
     var message: String {
@@ -137,44 +139,51 @@ struct ProjectDeleteSummary: Equatable, Sendable {
             let running = Self.joinedCounts(chats: runningChats, missions: runningMissions, terminals: runningTerminals)
             let runningTotal = runningChats + runningMissions + runningTerminals
             if !running.isEmpty {
-                sentences.append("\(running) \(runningTotal == 1 ? "is" : "are") still working. Deleting stops \(runningTotal == 1 ? "it" : "them").")
+                if runningTotal == 1 {
+                    sentences.append(AppLocale.string("\(running) is still working. Deleting stops it."))
+                } else {
+                    sentences.append(AppLocale.string("\(running) are still working. Deleting stops them."))
+                }
             } else {
-                sentences.append("Work started in \(projectName) meanwhile. Deleting stops it.")
+                sentences.append(AppLocale.string("Work started in \(projectName) meanwhile. Deleting stops it."))
             }
         }
         let archived = Self.joinedCounts(chats: chats, missions: missions, terminals: 0)
         let archivedTotal = chats + missions
         if !archived.isEmpty {
-            sentences.append("Archives \(archived) in \(projectName); restore \(archivedTotal == 1 ? "it" : "them") from Archived on \(computerName).")
+            if archivedTotal == 1 {
+                sentences.append(AppLocale.string("Archives \(archived) in \(projectName); restore it from Archived on \(computerName)."))
+            } else {
+                sentences.append(AppLocale.string("Archives \(archived) in \(projectName); restore them from Archived on \(computerName)."))
+            }
         } else if !force && terminals == 0 {
-            sentences.append("Removes \(projectName) from Sessions.")
+            sentences.append(AppLocale.string("Removes \(projectName) from Sessions."))
         }
         if terminals > 0 {
             if force {
-                sentences.append(terminals == 1 ? "1 terminal is deleted for good." : "\(terminals) terminals are deleted for good.")
+                sentences.append(AppLocale.string("\(terminals) terminals are deleted for good."))
             } else {
-                sentences.append(terminals == 1 ? "Its 1 terminal is deleted for good." : "Its \(terminals) terminals are deleted for good.")
+                sentences.append(AppLocale.string("Its \(terminals) terminals are deleted for good."))
             }
         }
         if let folderPath, !folderPath.isEmpty {
-            sentences.append("\(folderPath) and its files stay on \(computerName).")
+            sentences.append(AppLocale.string("\(folderPath) and its files stay on \(computerName)."))
         } else {
-            sentences.append("Its folder and files stay on \(computerName).")
+            sentences.append(AppLocale.string("Its folder and files stay on \(computerName)."))
         }
-        return sentences.joined(separator: " ")
+        return sentences.reduce(nil) { partial, next in
+            guard let partial else { return next }
+            return AppLocale.string(LocalizedStringResource("sentence.join", defaultValue: "\(partial) \(next)", comment: "Joins two sentences in a confirmation message"))
+        } ?? ""
     }
 
     private static func joinedCounts(chats: Int, missions: Int, terminals: Int) -> String {
         var parts: [String] = []
-        if chats > 0 { parts.append(chats == 1 ? "1 chat" : "\(chats) chats") }
-        if missions > 0 { parts.append(missions == 1 ? "1 mission" : "\(missions) missions") }
-        if terminals > 0 { parts.append(terminals == 1 ? "1 terminal" : "\(terminals) terminals") }
-        switch parts.count {
-        case 0: return ""
-        case 1: return parts[0]
-        case 2: return "\(parts[0]) and \(parts[1])"
-        default: return "\(parts.dropLast().joined(separator: ", ")), and \(parts.last!)"
-        }
+        if chats > 0 { parts.append(AppLocale.string("\(chats) chats")) }
+        if missions > 0 { parts.append(AppLocale.string("\(missions) missions")) }
+        if terminals > 0 { parts.append(AppLocale.string("\(terminals) terminals")) }
+        guard !parts.isEmpty else { return "" }
+        return AppLocale.formatList(parts)
     }
 }
 

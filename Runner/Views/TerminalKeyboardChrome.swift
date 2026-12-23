@@ -23,9 +23,9 @@ struct TerminalKeyboardChrome: View {
             if let leading = input.leading { end(leading) }
             Group {
             if answering {
-                answer(Text("↑"), "Up arrow", .up)
-                answer(Text("↓"), "Down arrow", .down)
-                answer(Text(Image(systemName: "return")), "Return", .enter)
+                answer(Text(verbatim: "↑"), AppLocale.string("Up arrow"), .up)
+                answer(Text(verbatim: "↓"), AppLocale.string("Down arrow"), .down)
+                answer(Text(Image(systemName: "return")), AppLocale.string("Return"), .enter)
                 escape
             } else if navigation != .main {
                 ForEach(Array(navigation.keys(shell: shell).enumerated()), id: \.offset) { _, key in
@@ -69,7 +69,7 @@ struct TerminalKeyboardChrome: View {
                     .foregroundStyle(input.keyboardVisible ? Palette.text : Palette.accent)
                     .frame(width: 44, height: 38)
                     .background(input.keyboardVisible ? Palette.raised : Palette.accentTint, in: Capsule())
-            }.accessibilityLabel(input.keyboardVisible ? "Hide keyboard" : "Show keyboard").frame(height: 44)
+            }.accessibilityLabel(input.keyboardVisible ? AppLocale.string("Hide keyboard") : AppLocale.string("Show keyboard")).frame(height: 44)
         }
     }
     private func answer(_ glyph: Text, _ label: String, _ key: TerminalInputKey) -> some View {
@@ -83,15 +83,15 @@ struct TerminalKeyboardChrome: View {
             Image(systemName: "return").frame(maxWidth: .infinity).frame(height: 44).contentShape(Rectangle())
         }.accessibilityLabel("Return")
     }
-    private var escape: some View { key("esc", "Escape", .escape) }
+    private var escape: some View { key("esc", AppLocale.string("Escape"), .escape) }
     private var control: some View {
         Button { modifiers.control.toggle() } label: { glyph("^", armed: modifiers.control) }
-            .accessibilityLabel("Control modifier").accessibilityValue(modifiers.control ? "Armed" : "Off")
+            .accessibilityLabel("Control modifier").accessibilityValue(modifiers.control ? AppLocale.string("Armed") : AppLocale.string("Off"))
             .disabled(input.drafting).opacity(input.drafting ? 0.45 : 1)
     }
     private var alt: some View {
         Button { modifiers.alt.toggle() } label: { glyph("⌥", armed: modifiers.alt) }
-            .accessibilityLabel("Alt modifier").accessibilityValue(modifiers.alt ? "Armed" : "Off")
+            .accessibilityLabel("Alt modifier").accessibilityValue(modifiers.alt ? AppLocale.string("Armed") : AppLocale.string("Off"))
             .disabled(input.drafting).opacity(input.drafting ? 0.45 : 1)
     }
     private var paste: some View {
@@ -108,14 +108,14 @@ struct TerminalKeyboardChrome: View {
         case .returnKey: returnKey.disabled(input.drafting).opacity(input.drafting ? 0.45 : 1)
         default:
             if let liveGlyph = role.liveGlyph, let inputKey = role.inputKey {
-                key(liveGlyph, role.title, inputKey)
+                key(liveGlyph, role.accessibilityLabel, inputKey)
             }
         }
     }
     private var more: some View {
         Button { navigation.advance() } label: { glyph("⋯", armed: navigation != .main) }
             .accessibilityLabel("More keys")
-            .accessibilityValue(navigation == .main ? "Off" : "On")
+            .accessibilityValue(navigation == .main ? AppLocale.string("Off") : AppLocale.string("On"))
     }
     private func glyph(_ title: String, armed: Bool = false) -> some View {
         Text(title).font(.system(size: title.count > 1 ? 15 : 17, weight: .medium)).lineLimit(1).minimumScaleFactor(0.75)
@@ -132,15 +132,15 @@ struct TerminalKeyboardChrome: View {
     }
     @ViewBuilder private func layerKey(_ value: TerminalInputKey) -> some View {
         switch value {
-        case .text("/"): key("/", "Slash", value)
-        case .text("@"): key("@", "At sign", value)
-        case .text("\u{12}"): key("^R", "Control R", value)
-        case .text("~"): key("~", "Tilde", value)
-        case .backtab: key("⇤", "Shift Tab", value)
-        case .left: repeatKey("←", "Left arrow", value)
-        case .up: repeatKey("↑", "Up arrow", value)
-        case .down: repeatKey("↓", "Down arrow", value)
-        case .right: repeatKey("→", "Right arrow", value)
+        case .text("/"): key("/", AppLocale.string("Slash"), value)
+        case .text("@"): key("@", AppLocale.string("At sign"), value)
+        case .text("\u{12}"): key("^R", AppLocale.string("Control R"), value)
+        case .text("~"): key("~", AppLocale.string("Tilde"), value)
+        case .backtab: key("⇤", AppLocale.string("Shift Tab"), value)
+        case .left: repeatKey("←", AppLocale.string("Left arrow"), value)
+        case .up: repeatKey("↑", AppLocale.string("Up arrow"), value)
+        case .down: repeatKey("↓", AppLocale.string("Down arrow"), value)
+        case .right: repeatKey("→", AppLocale.string("Right arrow"), value)
         default: EmptyView()
         }
     }
@@ -190,6 +190,7 @@ private final class RepeatingTerminalButton: UIButton {
 }
 
 struct TerminalComposePanel: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Binding var draft: String
     let prose: Bool
     let handle: TerminalComposeHandle
@@ -201,25 +202,70 @@ struct TerminalComposePanel: View {
     @State private var hasMarkedText = false
     private var canSubmit: Bool { (!draft.isEmpty || hasMarkedText) && canSend }
     var body: some View {
-        VStack(spacing: 8) {
+        let cancelButton = Button {
+            hasMarkedText = false
+            onCancel()
+        } label: {
+            Text("Cancel")
+                .font(.body)
+                .foregroundStyle(Palette.secondary)
+                .padding(.vertical, 6)
+                .frame(minHeight: 34)
+        }
+        .fixedSize(horizontal: true, vertical: true)
+        .accessibilityIdentifier("terminal.compose.cancel")
+
+        let sendButton = Button {
+            hasMarkedText = false
+            onSend()
+        } label: {
+            Text("Send")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Palette.accentInk)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .frame(minHeight: 34)
+                .background(Palette.accent, in: Capsule())
+        }
+        .fixedSize(horizontal: true, vertical: true)
+        .disabled(!canSubmit)
+        .opacity(canSubmit ? 1 : 0.45)
+        .accessibilityLabel("Send compose draft")
+        .accessibilityIdentifier("terminal.compose.send")
+
+        let hint = Text("Pastes as one block, then Return")
+            .font(.caption)
+            .foregroundStyle(Palette.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("terminal.compose.hint")
+
+        VStack(alignment: .leading, spacing: 8) {
             TerminalComposeEditor(text: $draft, prose: prose, handle: handle, autoFocus: autoFocus, onFocusChange: onFocusChange, onMarkedTextChange: { hasMarkedText = $0 }).padding(.horizontal, 4).frame(height: 62)
                 .background(Palette.raised, in: RoundedRectangle(cornerRadius: 12))
-            HStack(spacing: 12) {
-                Button("Cancel") {
-                    hasMarkedText = false
-                    onCancel()
-                }.foregroundStyle(Palette.secondary).frame(minHeight: 34)
-                Text("Pastes as one block, then Return").font(.caption).foregroundStyle(Palette.secondary).lineLimit(1).minimumScaleFactor(0.8)
-                Spacer(minLength: 0)
-                Button("Send") {
-                    hasMarkedText = false
-                    onSend()
-                }.font(.body.weight(.semibold)).foregroundStyle(Palette.accentInk)
-                    .padding(.horizontal, 16).frame(height: 34).background(Palette.accent, in: Capsule())
-                    .disabled(!canSubmit).opacity(canSubmit ? 1 : 0.45).accessibilityLabel("Send compose draft")
-            }.buttonStyle(.plain)
-        }.padding(.horizontal, 12).padding(.vertical, 8).frame(maxWidth: .infinity)
-            .background(Palette.panel).overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 0.5) }
+            if dynamicTypeSize.isAccessibilitySize {
+                hint.frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 12) {
+                    cancelButton
+                    Spacer(minLength: 8)
+                    sendButton
+                }
+                .buttonStyle(.plain)
+            } else {
+                HStack(spacing: 12) {
+                    cancelButton
+                    hint.lineLimit(2).minimumScaleFactor(0.85)
+                    Spacer(minLength: 0)
+                    sendButton
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(Palette.panel)
+        .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 0.5) }
     }
 }
 
@@ -377,7 +423,7 @@ final class TerminalComposeTextView: UITextView {
         smartInsertDeleteType = .no
         inlinePredictionType = .no
         mathExpressionCompletionType = .no
-        accessibilityLabel = "Compose draft"
+        accessibilityLabel = AppLocale.string("Compose draft")
         accessibilityIdentifier = "terminal.compose.draft"
     }
     required init?(coder: NSCoder) { nil }

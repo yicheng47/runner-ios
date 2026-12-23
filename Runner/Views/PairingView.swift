@@ -89,17 +89,17 @@ struct PairingView: View {
     private var navigationTitle: String {
         switch step {
         case .scanner:
-            if scanTargetName != nil { return "Update routes" }
-            if let target = revokedTargetHostID { return "Pair with \(pinHostName(for: target)) again" }
-            return "Pair a computer"
+            if scanTargetName != nil { return AppLocale.string("Update routes") }
+            if let target = revokedTargetHostID { return AppLocale.string("Pair with \(pinHostName(for: target)) again") }
+            return AppLocale.string("Pair a computer")
         case .link:
-            if routeUpdate != nil { return "Update routes" }
-            if let target = revokedTargetHostID { return "Pair with \(pinHostName(for: target)) again" }
-            return "Pairing link"
+            if routeUpdate != nil { return AppLocale.string("Update routes") }
+            if let target = revokedTargetHostID { return AppLocale.string("Pair with \(pinHostName(for: target)) again") }
+            return AppLocale.string("Pairing link")
         case .pin(let hostID):
-            if isPinRecovery { return "Pair with \(pinHostName(for: hostID))" }
-            if store.computer(hostID)?.state == .unknownDevice { return "Pair with \(pinHostName(for: hostID)) again" }
-            return "Pair with PIN"
+            if isPinRecovery { return AppLocale.string("Pair with \(pinHostName(for: hostID))") }
+            if store.computer(hostID)?.state == .unknownDevice { return AppLocale.string("Pair with \(pinHostName(for: hostID)) again") }
+            return AppLocale.string("Pair with PIN")
         }
     }
 
@@ -136,7 +136,7 @@ struct PairingView: View {
             confirmingOrphanForget = false
         }
         .confirmationDialog(
-            "Forget saved key for \(parsedLink?.displayName ?? "this computer")?",
+            AppLocale.string("Forget saved key for \(parsedLink?.displayName ?? AppLocale.string("this computer"))?"),
             isPresented: $confirmingOrphanForget,
             titleVisibility: .visible
         ) {
@@ -146,7 +146,7 @@ struct PairingView: View {
             }
             .accessibilityIdentifier("pairing.confirmForgetOrphanKey")
         } message: {
-            Text("This removes the old saved key for \(parsedLink?.displayName ?? "this computer") on this iPhone and pairs using this link.")
+            Text(AppLocale.string("This removes the old saved key for \(parsedLink?.displayName ?? AppLocale.string("this computer")) on this iPhone and pairs using this link."))
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             hasClipboardString = UIPasteboard.general.hasStrings
@@ -201,7 +201,7 @@ struct PairingView: View {
                             .uiScaledFont(16, weight: .medium)
                             .foregroundStyle(torchOn ? Palette.accent : Palette.text)
                     }
-                    .accessibilityLabel(torchOn ? "Turn off flashlight" : "Turn on flashlight")
+                    .accessibilityLabel(torchOn ? AppLocale.string("Turn off flashlight") : AppLocale.string("Turn on flashlight"))
                     .accessibilityIdentifier("pairing.torch")
                 }
             }
@@ -290,8 +290,8 @@ struct PairingView: View {
         .multilineTextAlignment(.center)
 
         Text(isRevoked
-            ? "Enter the six-digit PIN set on \(name) to restore access. Saved routes stay intact."
-            : "Enter the six-digit PIN set on \(name). Once paired, this iPhone can open terminals and run agents there.")
+            ? AppLocale.string("Enter the six-digit PIN set on \(name) to restore access. Saved routes stay intact.")
+            : AppLocale.string("Enter the six-digit PIN set on \(name). Once paired, this iPhone can open terminals and run agents there."))
             .uiFont(.subbody)
             .foregroundStyle(Palette.secondary)
             .multilineTextAlignment(.center)
@@ -300,7 +300,7 @@ struct PairingView: View {
         ZStack {
             HStack(spacing: 8) {
                 ForEach(0..<6, id: \.self) { index in
-                    Text(index < pin.count ? "•" : " ")
+                    Text(verbatim: index < pin.count ? "•" : " ")
                         .uiFont(.title2, weight: .semibold, design: .monospaced)
                         .frame(maxWidth: .infinity, minHeight: 56)
                         .background(Palette.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -358,7 +358,7 @@ struct PairingView: View {
                 .accessibilityIdentifier("pairing.pinError")
         } else {
             VStack(spacing: 4) {
-                Text(isRevoked ? "Verify \(name)’s fingerprint" : "\(name)’s fingerprint")
+                Text(isRevoked ? AppLocale.string("Verify \(name)’s fingerprint") : AppLocale.string("\(name)’s fingerprint"))
                     .uiFont(.badge)
                     .foregroundStyle(Palette.secondary)
                 Text(hostID.rawValue)
@@ -385,14 +385,14 @@ struct PairingView: View {
             )
             .accessibilityHidden(true)
 
-        Text(locked ? "PIN entry is locked" : "\(name) has no PIN yet")
+        Text(locked ? AppLocale.string("PIN entry is locked") : AppLocale.string("\(name) has no PIN yet"))
             .uiFont(.title3, weight: .bold)
             .multilineTextAlignment(.center)
             .accessibilityIdentifier(locked ? "pairing.pinLocked" : "pairing.noPin")
 
         Text(locked
-            ? "After five wrong attempts, unlock PIN entry on \(name) in Settings → Remote access → Runner relay."
-            : "On \(name), open Settings → Remote access → Runner relay and choose Set PIN. You can also pair with a QR code or link.")
+            ? AppLocale.string("After five wrong attempts, unlock PIN entry on \(name) in Settings → Remote access → Runner relay.")
+            : AppLocale.string("On \(name), open Settings → Remote access → Runner relay and choose Set PIN. You can also pair with a QR code or link."))
             .uiFont(.subbody)
             .foregroundStyle(Palette.secondary)
             .multilineTextAlignment(.center)
@@ -525,7 +525,7 @@ struct PairingView: View {
     private func pinHostName(for hostID: HostID) -> String {
         store.computer(hostID)?.computer.name
             ?? store.localDirectory.computers[hostID.rawValue]?.name
-            ?? "Computer"
+            ?? AppLocale.string("Computer")
     }
 
     private func pinHostSymbol(for hostID: HostID) -> String {
@@ -534,15 +534,15 @@ struct PairingView: View {
 
     private func pinHostStatus(for hostID: HostID, isRevoked: Bool = false) -> String {
         guard let computer = store.computer(hostID)?.computer else {
-            return isRevoked ? "Re-pairing via relay" : "Runner relay"
+            return isRevoked ? AppLocale.string("Re-pairing via relay") : AppLocale.string("Runner relay")
         }
         if isRevoked {
             return computer.online
-                ? "Re-pairing via relay · Online"
+                ? AppLocale.string("Re-pairing via relay · Online")
                 : Hosts.offline(seen: computer.lastSeenAt, now: Date())
         }
         return computer.online
-            ? "Online · Runner relay"
+            ? AppLocale.string("Online · Runner relay")
             : Hosts.offline(seen: computer.lastSeenAt, now: Date())
     }
 
@@ -578,7 +578,7 @@ struct PairingView: View {
                 Button {
                     openManualLinkEntry()
                 } label: {
-                    Text(scanTargetName == nil ? "Paste pairing link instead" : "Enter link manually")
+                    Text(scanTargetName == nil ? AppLocale.string("Paste pairing link instead") : AppLocale.string("Enter link manually"))
                         .uiFont(.subbody, weight: .semibold)
                         .foregroundStyle(Palette.text)
                         .frame(maxWidth: .infinity, minHeight: 48)
@@ -633,7 +633,7 @@ struct PairingView: View {
                     Text("Camera unavailable")
                         .uiFont(.body, weight: .semibold)
                         .foregroundStyle(Palette.text)
-                    Text(scanTargetName.map { "Paste a pairing link from \($0) to update routes." } ?? "This device doesn’t have a camera available for scanning. Paste a pairing link instead.")
+                    Text(scanTargetName.map { AppLocale.string("Paste a pairing link from \($0) to update routes.") } ?? AppLocale.string("This device doesn’t have a camera available for scanning. Paste a pairing link instead."))
                         .uiFont(.badge)
                         .foregroundStyle(Palette.secondary)
                         .multilineTextAlignment(.center)
@@ -686,7 +686,7 @@ struct PairingView: View {
 
     private var scannerOverlay: some View {
         VStack {
-            Text(scanTargetName.map { "Point at \($0)’s QR code" } ?? "Point at the QR code on your computer")
+            Text(scanTargetName.map { AppLocale.string("Point at \($0)’s QR code") } ?? AppLocale.string("Point at the QR code on your computer"))
                 .uiFont(.badge, weight: .medium)
                 .foregroundStyle(.white)
                 .padding(.horizontal, 12)
@@ -702,7 +702,7 @@ struct PairingView: View {
 
             Spacer()
 
-            Text(scanTargetName.map { "Use the code from your paired \($0)." } ?? "Window stays open for 5 minutes · encrypted")
+            Text(scanTargetName.map { AppLocale.string("Use the code from your paired \($0).") } ?? AppLocale.string("Window stays open for 5 minutes · encrypted"))
                 .uiFont(.badge)
                 .foregroundStyle(.white.opacity(0.85))
                 .padding(.horizontal, 10)
@@ -731,7 +731,7 @@ struct PairingView: View {
                         Text("Over SSH")
                             .uiFont(.badge)
                             .foregroundStyle(Palette.secondary)
-                        Text("runner remote pair")
+                        Text(verbatim: "runner remote pair")
                             .uiFont(.meta, design: .monospaced)
                             .foregroundStyle(Palette.text)
                             .padding(.horizontal, 8)
@@ -772,7 +772,7 @@ struct PairingView: View {
                     Text("Paste from clipboard")
                         .uiFont(.subbody, weight: .semibold)
                         .foregroundStyle(Palette.text)
-                    Text(scanTargetName == nil ? "Review the pairing link before connecting." : "Review route changes before saving.")
+                    Text(scanTargetName == nil ? AppLocale.string("Review the pairing link before connecting.") : AppLocale.string("Review route changes before saving."))
                         .uiFont(.badge)
                         .foregroundStyle(Palette.secondary)
                 }
@@ -837,7 +837,7 @@ struct PairingView: View {
             Panel(cornerRadius: 14) {
                 HStack(alignment: .center, spacing: 8) {
                     NonEchoingPairingLinkField(
-                        placeholder: "Paste runner://pair link…",
+                        placeholder: AppLocale.string("Paste runner://pair link…"),
                         isDisabled: isPairing,
                         textColor: UIColor(Palette.text),
                         placeholderColor: UIColor(Palette.muted),
@@ -908,7 +908,7 @@ struct PairingView: View {
 
     private func destinationCard(_ link: PairingLink, update: RouteUpdate?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(update == nil ? "DESTINATION" : "COMPUTER")
+            Text(update == nil ? AppLocale.string("DESTINATION") : AppLocale.string("COMPUTER"))
                 .uiFont(.badge, weight: .semibold)
                 .foregroundStyle(Palette.muted)
                 .padding(.leading, 4)
@@ -928,7 +928,7 @@ struct PairingView: View {
                                 .uiFont(.body, weight: .bold)
                                 .foregroundStyle(Palette.text)
                                 .accessibilityIdentifier("pairing.hostName")
-                            if let badge = update == nil ? primaryDirectBadge(for: link) : "Already paired" {
+                            if let badge = update == nil ? primaryDirectBadge(for: link) : AppLocale.string("Already paired") {
                                 Text(badge)
                                     .uiFont(.badge, weight: .semibold)
                                     .foregroundStyle(Palette.activeTheme.isLight ? Palette.text : Palette.accent)
@@ -937,7 +937,7 @@ struct PairingView: View {
                                     .background(Palette.accentTint, in: Capsule())
                             }
                         }
-                        Text(update == nil ? pairingRouteLabel(for: link) : "This link matches your paired computer.")
+                        Text(update == nil ? pairingRouteLabel(for: link) : AppLocale.string("This link matches your paired computer."))
                             .uiFont(.badge)
                             .foregroundStyle(Palette.secondary)
                             .accessibilityIdentifier("pairing.route")
@@ -1045,11 +1045,11 @@ struct PairingView: View {
         switch failure {
         case .notSignedIn:
             PairingStatusCard(
-                tag: "SIGN IN REQUIRED",
+                tag: AppLocale.string("SIGN IN REQUIRED"),
                 tone: .accent,
-                headline: "Sign in to pair over Runner relay",
-                bodyText: "This pairing link connects through Runner relay. Sign in to the same Runner account used on \(name) to continue.",
-                primaryTitle: "Sign in",
+                headline: AppLocale.string("Sign in to pair over Runner relay"),
+                bodyText: AppLocale.string("This pairing link connects through Runner relay. Sign in to the same Runner account used on \(name) to continue."),
+                primaryTitle: AppLocale.string("Sign in"),
                 primaryIdentifier: "pairing.signIn",
                 secondaryTitle: nil,
                 primaryAction: { store.signInForPairing(link) }
@@ -1059,17 +1059,17 @@ struct PairingView: View {
             let otherName = other?.name ?? name
             let differentFingerprint = presentation.targetHost?.rawValue != link.fingerprint
             PairingStatusCard(
-                tag: "DIFFERENT COMPUTER",
+                tag: AppLocale.string("DIFFERENT COMPUTER"),
                 tone: .warning,
-                headline: differentFingerprint ? "This QR code belongs to \(otherName)" : "The relay ID doesn’t match",
+                headline: differentFingerprint ? AppLocale.string("This QR code belongs to \(otherName)") : AppLocale.string("The relay ID doesn’t match"),
                 bodyText: differentFingerprint
-                    ? "You opened scan from \(expectedName), but this link is for \(otherName)."
-                    : "Scan a current QR code from \(expectedName).",
+                    ? AppLocale.string("You opened scan from \(expectedName), but this link is for \(otherName).")
+                    : AppLocale.string("Scan a current QR code from \(expectedName)."),
                 primaryTitle: differentFingerprint
-                    ? (other == nil ? "Pair \(otherName) instead" : "Update \(otherName) instead")
-                    : "Scan a new QR code",
+                    ? (other == nil ? AppLocale.string("Pair \(otherName) instead") : AppLocale.string("Update \(otherName) instead"))
+                    : AppLocale.string("Scan a new QR code"),
                 primaryIdentifier: differentFingerprint ? "pairing.switchComputer" : "pairing.scanNew",
-                secondaryTitle: differentFingerprint ? "Scan again" : "Paste another link",
+                secondaryTitle: differentFingerprint ? AppLocale.string("Scan again") : AppLocale.string("Paste another link"),
                 primaryAction: {
                     if differentFingerprint { store.switchPairingComputer(to: link) }
                     else { returnToScanner() }
@@ -1078,85 +1078,85 @@ struct PairingView: View {
             )
         case .alreadyPaired:
             PairingStatusCard(
-                tag: "SAVED KEY FOUND",
+                tag: AppLocale.string("SAVED KEY FOUND"),
                 tone: .accent,
-                headline: "Checking saved routes for \(name)",
-                bodyText: "Wait for Computers to finish loading, then review this link again.",
-                primaryTitle: "Done",
+                headline: AppLocale.string("Checking saved routes for \(name)"),
+                bodyText: AppLocale.string("Wait for Computers to finish loading, then review this link again."),
+                primaryTitle: AppLocale.string("Done"),
                 primaryIdentifier: "pairing.alreadyPairedDone",
-                secondaryTitle: "Paste another link",
+                secondaryTitle: AppLocale.string("Paste another link"),
                 primaryAction: { store.dismissPairing() },
                 secondaryAction: openManualLinkEntry
             )
         case .orphanedSavedKey:
             PairingStatusCard(
-                tag: "SAVED KEY FOUND",
+                tag: AppLocale.string("SAVED KEY FOUND"),
                 tone: .warning,
-                headline: "Saved key for \(name) isn’t in Computers",
-                bodyText: "This iPhone still has an older pairing key for \(name), so it can’t be forgotten from Settings → Computers. Forget the saved key to pair fresh.",
-                primaryTitle: "Forget saved key & pair",
+                headline: AppLocale.string("Saved key for \(name) isn’t in Computers"),
+                bodyText: AppLocale.string("This iPhone still has an older pairing key for \(name), so it can’t be forgotten from Settings → Computers. Forget the saved key to pair fresh."),
+                primaryTitle: AppLocale.string("Forget saved key & pair"),
                 primaryIdentifier: "pairing.forgetOrphanKey",
-                secondaryTitle: "Paste another link",
+                secondaryTitle: AppLocale.string("Paste another link"),
                 primaryAction: { confirmingOrphanForget = true },
                 secondaryAction: openManualLinkEntry
             )
         case .expired, .noPin, .pinLocked:
             PairingStatusCard(
-                tag: "PAIRING WINDOW EXPIRED",
+                tag: AppLocale.string("PAIRING WINDOW EXPIRED"),
                 tone: .warning,
-                headline: "This pairing link expired",
-                bodyText: "Pairing links stay active for 5 minutes and work once. Click Pair a device on \(name) (or run runner remote pair) to generate a fresh one.",
-                primaryTitle: "Scan a new QR code",
+                headline: AppLocale.string("This pairing link expired"),
+                bodyText: AppLocale.string("Pairing links stay active for 5 minutes and work once. Click Pair a device on \(name) (or run runner remote pair) to generate a fresh one."),
+                primaryTitle: AppLocale.string("Scan a new QR code"),
                 primaryIdentifier: "pairing.scanNew",
-                secondaryTitle: "Paste another link",
+                secondaryTitle: AppLocale.string("Paste another link"),
                 primaryAction: returnToScanner,
                 secondaryAction: openManualLinkEntry
             )
         case .replaced, .wrongPin:
             PairingStatusCard(
-                tag: "PAIRING LINK REPLACED",
+                tag: AppLocale.string("PAIRING LINK REPLACED"),
                 tone: .warning,
-                headline: "This pairing link was replaced or isn’t valid",
-                bodyText: "A newer link was generated on \(name), or this link is no longer valid. Open Pair a device on \(name) to get the latest link.",
-                primaryTitle: "Scan a new QR code",
+                headline: AppLocale.string("This pairing link was replaced or isn’t valid"),
+                bodyText: AppLocale.string("A newer link was generated on \(name), or this link is no longer valid. Open Pair a device on \(name) to get the latest link."),
+                primaryTitle: AppLocale.string("Scan a new QR code"),
                 primaryIdentifier: "pairing.scanNew",
-                secondaryTitle: "Paste another link",
+                secondaryTitle: AppLocale.string("Paste another link"),
                 primaryAction: returnToScanner,
                 secondaryAction: openManualLinkEntry
             )
         case .keyMismatch:
             PairingStatusCard(
-                tag: "FINGERPRINT MISMATCH",
+                tag: AppLocale.string("FINGERPRINT MISMATCH"),
                 tone: .danger,
-                headline: "Host identity did not match",
-                bodyText: "\(name) presented a different key than the fingerprint in this link, so pairing stopped before finishing. Verify the fingerprint on \(name) and create a fresh link.",
-                primaryTitle: "Scan a new QR code",
+                headline: AppLocale.string("Host identity did not match"),
+                bodyText: AppLocale.string("\(name) presented a different key than the fingerprint in this link, so pairing stopped before finishing. Verify the fingerprint on \(name) and create a fresh link."),
+                primaryTitle: AppLocale.string("Scan a new QR code"),
                 primaryIdentifier: "pairing.scanNew",
-                secondaryTitle: "Paste another link",
+                secondaryTitle: AppLocale.string("Paste another link"),
                 primaryAction: returnToScanner,
                 secondaryAction: openManualLinkEntry
             )
         case .noRelayRoute:
             PairingStatusCard(
-                tag: "NO SUPPORTED ROUTE",
+                tag: AppLocale.string("NO SUPPORTED ROUTE"),
                 tone: .warning,
-                headline: "No supported route in this link",
-                bodyText: "Turn on Local network, Tailscale, or sign in to Runner on \(name) so the pairing link includes a reachable route, then generate a fresh link.",
-                primaryTitle: "Scan a new QR code",
+                headline: AppLocale.string("No supported route in this link"),
+                bodyText: AppLocale.string("Turn on Local network, Tailscale, or sign in to Runner on \(name) so the pairing link includes a reachable route, then generate a fresh link."),
+                primaryTitle: AppLocale.string("Scan a new QR code"),
                 primaryIdentifier: "pairing.scanNew",
-                secondaryTitle: "Paste another link",
+                secondaryTitle: AppLocale.string("Paste another link"),
                 primaryAction: returnToScanner,
                 secondaryAction: openManualLinkEntry
             )
         case .localNetworkDenied:
             PairingStatusCard(
-                tag: "LOCAL NETWORK OFF",
+                tag: AppLocale.string("LOCAL NETWORK OFF"),
                 tone: .warning,
-                headline: "Local network access is off",
-                bodyText: "Allow Local Network for Runner in iOS Settings to pair directly with \(name) over Wi-Fi.",
-                primaryTitle: "Open Settings",
+                headline: AppLocale.string("Local network access is off"),
+                bodyText: AppLocale.string("Allow Local Network for Runner in iOS Settings to pair directly with \(name) over Wi-Fi."),
+                primaryTitle: AppLocale.string("Open Settings"),
                 primaryIdentifier: "pairing.openSettings",
-                secondaryTitle: "Try again",
+                secondaryTitle: AppLocale.string("Try again"),
                 primaryAction: {
                     if let url = URL(string: UIApplication.openSettingsURLString) {
                         UIApplication.shared.open(url)
@@ -1166,51 +1166,51 @@ struct PairingView: View {
             )
         case .wrongOrigin(let origin):
             PairingStatusCard(
-                tag: "DIFFERENT RUNNER HUB",
+                tag: AppLocale.string("DIFFERENT RUNNER HUB"),
                 tone: .warning,
-                headline: "This link is for another Runner Hub",
-                bodyText: "This link points to \(origin), which doesn’t match this app’s Runner Hub.",
-                primaryTitle: "Scan a new QR code",
+                headline: AppLocale.string("This link is for another Runner Hub"),
+                bodyText: AppLocale.string("This link points to \(origin), which doesn’t match this app’s Runner Hub."),
+                primaryTitle: AppLocale.string("Scan a new QR code"),
                 primaryIdentifier: "pairing.scanNew",
-                secondaryTitle: "Paste another link",
+                secondaryTitle: AppLocale.string("Paste another link"),
                 primaryAction: returnToScanner,
                 secondaryAction: openManualLinkEntry
             )
         case .wrongAccount:
             PairingStatusCard(
-                tag: "COMPUTER NOT FOUND",
+                tag: AppLocale.string("COMPUTER NOT FOUND"),
                 tone: .warning,
-                headline: "Can’t find \(name) in this account",
-                bodyText: "Sign in to the Runner account used on \(name), then try pairing again.",
-                primaryTitle: "Sign in",
+                headline: AppLocale.string("Can’t find \(name) in this account"),
+                bodyText: AppLocale.string("Sign in to the Runner account used on \(name), then try pairing again."),
+                primaryTitle: AppLocale.string("Sign in"),
                 primaryIdentifier: "pairing.signInWrongAccount",
-                secondaryTitle: "Try again",
+                secondaryTitle: AppLocale.string("Try again"),
                 primaryAction: { store.signInForPairing(link) },
                 secondaryAction: { Task { await store.pair(link: link, target: presentation.targetHost) } }
             )
         case .offline:
             PairingStatusCard(
-                tag: "COMPUTER OFFLINE",
+                tag: AppLocale.string("COMPUTER OFFLINE"),
                 tone: .warning,
-                headline: "\(name) is offline",
-                bodyText: "Make sure Runner is open and online on \(name), then try again.",
-                primaryTitle: "Try again",
+                headline: AppLocale.string("\(name) is offline"),
+                bodyText: AppLocale.string("Make sure Runner is open and online on \(name), then try again."),
+                primaryTitle: AppLocale.string("Try again"),
                 primaryIdentifier: "pairing.retry",
-                secondaryTitle: "Paste another link",
+                secondaryTitle: AppLocale.string("Paste another link"),
                 primaryAction: { Task { await store.pair(link: link, target: presentation.targetHost) } },
                 secondaryAction: openManualLinkEntry
             )
         case .saveFailed(let rollbackFailed):
             PairingStatusCard(
-                tag: "SAVE FAILED",
+                tag: AppLocale.string("SAVE FAILED"),
                 tone: .danger,
-                headline: "Couldn’t save pairing keys",
+                headline: AppLocale.string("Couldn’t save pairing keys"),
                 bodyText: rollbackFailed
-                    ? "This iPhone couldn’t finish saving or revert the pairing keys. Check Settings → Computers to forget \(name) if it appears, then generate a fresh link and try again."
-                    : "This iPhone couldn’t save the pairing locally. Generate a fresh link on \(name) and try again.",
-                primaryTitle: "Scan a new QR code",
+                    ? AppLocale.string("This iPhone couldn’t finish saving or revert the pairing keys. Check Settings → Computers to forget \(name) if it appears, then generate a fresh link and try again.")
+                    : AppLocale.string("This iPhone couldn’t save the pairing locally. Generate a fresh link on \(name) and try again."),
+                primaryTitle: AppLocale.string("Scan a new QR code"),
                 primaryIdentifier: "pairing.scanNew",
-                secondaryTitle: "Paste another link",
+                secondaryTitle: AppLocale.string("Paste another link"),
                 primaryAction: returnToScanner,
                 secondaryAction: openManualLinkEntry
             )
@@ -1219,15 +1219,15 @@ struct PairingView: View {
             let isTailscaleOnly = link.tailscale != nil && link.lan == nil && !hasUsableRelay
             let isUnreachableState = state == .reconnecting || state == .connecting || state == .disconnected
             PairingStatusCard(
-                tag: isTailscaleOnly && isUnreachableState ? "TAILSCALE UNREACHABLE" : "PAIRING FAILED",
+                tag: isTailscaleOnly && isUnreachableState ? AppLocale.string("TAILSCALE UNREACHABLE") : AppLocale.string("PAIRING FAILED"),
                 tone: .warning,
                 headline: isTailscaleOnly && isUnreachableState
-                    ? "Can’t reach \(link.tailscale ?? name)"
-                    : "Couldn’t pair with \(name)",
+                    ? AppLocale.string("Can’t reach \(link.tailscale ?? name)")
+                    : AppLocale.string("Couldn’t pair with \(name)"),
                 bodyText: failure.linkConnectionMessage(for: name, hasLAN: link.lan != nil, hasTailscale: link.tailscale != nil, hasRelay: hasUsableRelay),
-                primaryTitle: "Try again",
+                primaryTitle: AppLocale.string("Try again"),
                 primaryIdentifier: "pairing.retry",
-                secondaryTitle: "Paste another link",
+                secondaryTitle: AppLocale.string("Paste another link"),
                 primaryAction: { Task { await store.pair(link: link, target: presentation.targetHost) } },
                 secondaryAction: openManualLinkEntry
             )
@@ -1298,7 +1298,7 @@ struct PairingView: View {
             parsedLink = nil
             parseError = nil
             if fromScanner {
-                scannerError = "Clipboard doesn’t have a pairing link."
+                scannerError = AppLocale.string("Clipboard doesn’t have a pairing link.")
             } else {
                 clipboardEmptyNotice = true
             }
@@ -1359,10 +1359,10 @@ struct PairingView: View {
 
     private func primaryDirectBadge(for link: PairingLink) -> String? {
         if link.tailscale != nil && link.lan == nil {
-            return "Tailscale"
+            return RouteKind.tailscale.shortLabel
         }
         if link.lan != nil && link.tailscale == nil {
-            return "LAN"
+            return RouteKind.lan.shortLabel
         }
         return nil
     }
@@ -1373,21 +1373,21 @@ struct PairingView: View {
         let hasUsableRelay = link.relayHostID != nil && store.account.credential != nil && link.origin == store.account.service.canonicalOrigin
 
         var parts: [String] = []
-        if let lanText { parts.append("Local network (\(lanText))") }
-        if let tsText { parts.append("Tailscale (\(tsText))") }
+        if let lanText { parts.append(AppLocale.string("Local network (\(lanText))")) }
+        if let tsText { parts.append(AppLocale.string("Tailscale (\(tsText))")) }
         if hasUsableRelay || (parts.isEmpty && link.relayHostID != nil) {
-            parts.append("Runner relay")
+            parts.append(AppLocale.string("Runner relay"))
         }
         if parts.count == 1 {
             if let lanText, tsText == nil, !hasUsableRelay {
-                return "Local network · \(lanText)"
+                return AppLocale.string("Local network · \(lanText)")
             }
             if let tsText, lanText == nil, !hasUsableRelay {
-                return "Tailscale · \(tsText)"
+                return AppLocale.string("Tailscale · \(tsText)")
             }
             return parts[0]
         }
-        return parts.isEmpty ? "No supported route" : parts.joined(separator: " · ")
+        return parts.isEmpty ? AppLocale.string("No supported route") : parts.joined(separator: " · ")
     }
 
     private func pairingEncryptionCaption(for link: PairingLink) -> String {
@@ -1395,18 +1395,18 @@ struct PairingView: View {
         let hasLAN = link.lan != nil
         let hasTailscale = link.tailscale != nil
         if (hasLAN || hasTailscale) && hasUsableRelay {
-            return "End-to-end encrypted (Noise) over direct connection or Runner relay."
+            return AppLocale.string("End-to-end encrypted (Noise) over direct connection or Runner relay.")
         }
         if hasLAN && hasTailscale {
-            return "End-to-end encrypted (Noise) directly over local network or Tailscale."
+            return AppLocale.string("End-to-end encrypted (Noise) directly over local network or Tailscale.")
         }
         if hasTailscale {
-            return "End-to-end encrypted (Noise) inside your Tailscale tailnet."
+            return AppLocale.string("End-to-end encrypted (Noise) inside your Tailscale tailnet.")
         }
         if hasLAN {
-            return "End-to-end encrypted (Noise) directly over your local network."
+            return AppLocale.string("End-to-end encrypted (Noise) directly over your local network.")
         }
-        return "End-to-end encrypted (Noise) over Runner relay."
+        return AppLocale.string("End-to-end encrypted (Noise) over Runner relay.")
     }
 
     private func symbol(for link: PairingLink) -> String {
@@ -1430,21 +1430,21 @@ struct RevokedDeviceCard: View {
     @UIScaledMetric private var buttonMinHeight: CGFloat = 48
 
     private var primaryTitle: String {
-        pinEligibility == .unavailable ? "Pair with \(name) again" : "Scan QR code or paste link"
+        pinEligibility == .unavailable ? AppLocale.string("Pair with \(name) again") : AppLocale.string("Scan QR code or paste link")
     }
 
     private var bodyCopy: String {
         if showSavedRoutesNote {
             return pinEligibility == .unavailable
-                ? "Revoked in \(name)’s Settings → Remote access, or identity reset. Saved routes stay intact when you scan a fresh QR code or link."
-                : "Revoked in \(name)’s Settings → Remote access, or identity reset. Saved routes stay intact."
+                ? AppLocale.string("Revoked in \(name)’s Settings → Remote access, or identity reset. Saved routes stay intact when you scan a fresh QR code or link.")
+                : AppLocale.string("Revoked in \(name)’s Settings → Remote access, or identity reset. Saved routes stay intact.")
         }
         if compactCopy {
-            return "This iPhone was revoked in \(name)’s Settings → Remote access, or \(name) reset its remote identity."
+            return AppLocale.string("This iPhone was revoked in \(name)’s Settings → Remote access, or \(name) reset its remote identity.")
         }
         return pinEligibility == .unavailable
-            ? "This iPhone was revoked in \(name)’s Settings → Remote access, or \(name) reset its remote identity. Scan a fresh QR code or link to pair again."
-            : "This iPhone was revoked in \(name)’s Settings → Remote access, or \(name) reset its remote identity. Pair again with a QR code, link, or relay PIN."
+            ? AppLocale.string("This iPhone was revoked in \(name)’s Settings → Remote access, or \(name) reset its remote identity. Scan a fresh QR code or link to pair again.")
+            : AppLocale.string("This iPhone was revoked in \(name)’s Settings → Remote access, or \(name) reset its remote identity. Pair again with a QR code, link, or relay PIN.")
     }
 
     var body: some View {
@@ -1495,7 +1495,7 @@ struct RevokedDeviceCard: View {
                             Image(systemName: "key")
                                 .uiScaledFont(15, weight: .semibold)
                                 .accessibilityHidden(true)
-                            Text(isAvailable ? "Pair with PIN" : "Pair with PIN · Offline on relay")
+                            Text(isAvailable ? AppLocale.string("Pair with PIN") : AppLocale.string("Pair with PIN · Offline on relay"))
                                 .uiFont(.body, weight: .semibold)
                         }
                         .foregroundStyle(isAvailable ? Palette.accentText : Palette.muted)
@@ -1539,25 +1539,32 @@ private struct RouteUpdateReview: View {
 
     private var saveTitle: String {
         if update.changes.count == 1, let change = update.changes.first {
-            let action = change.status == .new ? "Add" : "Update"
-            return "\(action) \(change.route.shortLabel) route"
+            return change.status == .new
+                ? AppLocale.string("Add \(change.route.shortLabel) route")
+                : AppLocale.string("Update \(change.route.shortLabel) route")
         }
-        return update.changes.allSatisfy { $0.status == .new } ? "Add both routes" : "Update routes"
+        return update.changes.allSatisfy { $0.status == .new }
+            ? AppLocale.string("Add both routes")
+            : AppLocale.string("Update routes")
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionLabel(title: "Routes in this link")
+            SectionLabel(title: AppLocale.string("Routes in this link"))
             Panel(cornerRadius: 14) {
                 ForEach(update.direct, id: \.route) { item in
-                    row(item.route, detail: item.endpoint.formattedAddress, badge: item.status.rawValue, changed: item.status != .unchanged)
+                    row(item.route, detail: item.endpoint.formattedAddress, badge: item.status.title, changed: item.status != .unchanged)
                     if item != update.direct.last || update.relay != nil { SettingsSeparator() }
                 }
                 if let relay = update.relay {
                     let host = store.computer(update.id)
                     let live = relay == .active && host?.state == .connected && host?.activeRoute == .relay
-                    let detail = live ? "Connected" + (store.computerLatency(update.id).map { " · \($0.label)" } ?? "") : "Cloud fallback"
-                    let badge = relay == .active && !live ? (host?.computer.online == true ? "Ready" : "Offline") : relay.rawValue
+                    let detail = live
+                        ? (store.computerLatency(update.id).map { AppLocale.string("Connected · \($0.label)") } ?? AppLocale.string("Connected"))
+                        : AppLocale.string("Cloud fallback")
+                    let badge = relay == .active && !live
+                        ? (host?.computer.online == true ? AppLocale.string("Ready") : AppLocale.string("Offline"))
+                        : relay.title
                     row(.relay, detail: detail, badge: badge, changed: false)
                 }
             }
@@ -1567,11 +1574,11 @@ private struct RouteUpdateReview: View {
             if update.changes.isEmpty || (showRelayOffer && update.relay == .signIn) {
                 if update.relay == .signIn {
                     PairingStatusCard(
-                        tag: "SIGN IN FOR RELAY", tone: .accent,
-                        headline: "Add Runner relay to \(update.name)",
-                        bodyText: "Sign in to the same Runner account to add relay fallback. Your direct routes work without an account.",
-                        primaryTitle: "Sign in to add Relay", primaryIdentifier: "pairing.signInForRelay",
-                        secondaryTitle: "Done",
+                        tag: AppLocale.string("SIGN IN FOR RELAY"), tone: .accent,
+                        headline: AppLocale.string("Add Runner relay to \(update.name)"),
+                        bodyText: AppLocale.string("Sign in to the same Runner account to add relay fallback. Your direct routes work without an account."),
+                        primaryTitle: AppLocale.string("Sign in to add Relay"), primaryIdentifier: "pairing.signInForRelay",
+                        secondaryTitle: AppLocale.string("Done"),
                         primaryAction: {
                             store.dismissPairing()
                             store.account.signIn()
@@ -1581,13 +1588,13 @@ private struct RouteUpdateReview: View {
                 } else {
                     let unavailable = update.relay == .unavailable
                     PairingStatusCard(
-                        tag: unavailable ? "RELAY UNAVAILABLE" : "ALREADY UP TO DATE", tone: .accent,
-                        headline: unavailable ? "Runner relay isn’t available for this link" : "\(update.name)’s routes are up to date",
+                        tag: unavailable ? AppLocale.string("RELAY UNAVAILABLE") : AppLocale.string("ALREADY UP TO DATE"), tone: .accent,
+                        headline: unavailable ? AppLocale.string("Runner relay isn’t available for this link") : AppLocale.string("\(update.name)’s routes are up to date"),
                         bodyText: unavailable
-                            ? "The relay in this link doesn’t match your Runner account. No direct routes need updating."
-                            : "The routes in this link already match the saved routes on this iPhone.",
-                        primaryTitle: "Done", primaryIdentifier: "pairing.routesDone",
-                        secondaryTitle: store.openSessionsHost == update.id && !store.routesTurnedOff(for: update.id) ? "Reconnect & test now" : nil,
+                            ? AppLocale.string("The relay in this link doesn’t match your Runner account. No direct routes need updating.")
+                            : AppLocale.string("The routes in this link already match the saved routes on this iPhone."),
+                        primaryTitle: AppLocale.string("Done"), primaryIdentifier: "pairing.routesDone",
+                        secondaryTitle: store.openSessionsHost == update.id && !store.routesTurnedOff(for: update.id) ? AppLocale.string("Reconnect & test now") : nil,
                         primaryAction: store.dismissPairing,
                         secondaryAction: {
                             store.dismissPairing()
@@ -1807,7 +1814,7 @@ struct NonEchoingPairingLinkField: UIViewRepresentable {
         field.borderStyle = .none
         field.backgroundColor = .clear
         field.adjustsFontForContentSizeCategory = true
-        field.accessibilityLabel = "Pairing link"
+        field.accessibilityLabel = AppLocale.string("Pairing link")
         field.accessibilityIdentifier = "pairing.linkField"
         field.setContentHuggingPriority(.required, for: .vertical)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)

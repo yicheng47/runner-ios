@@ -150,7 +150,7 @@ final class MissionMarkdown: Equatable, Sendable {
                 result[run.range].imageURL = nil
                 let label = String(result[run.range].characters)
                 if label.contains("\u{fffc}") {
-                    result.replaceSubrange(run.range, with: AttributedString(label.replacingOccurrences(of: "\u{fffc}", with: "Image")))
+                    result.replaceSubrange(run.range, with: AttributedString(label.replacingOccurrences(of: "\u{fffc}", with: AppLocale.string("Image"))))
                 }
             }
         }

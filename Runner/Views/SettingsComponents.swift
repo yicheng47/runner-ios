@@ -19,7 +19,7 @@ enum AppVersionInfo {
     }
 
     static func versionLabel(version: String = Self.version, build: String = Self.build) -> String {
-        "Version \(version) (\(build))"
+        AppLocale.string("Version \(version) (\(build))")
     }
 }
 
@@ -402,20 +402,20 @@ struct TerminalPreviewCard: View {
     var body: some View {
         let theme = preferences.theme
         VStack(alignment: .leading, spacing: 0) {
-            Text("runner main λ cargo test")
+            Text(verbatim: "runner main λ cargo test")
                 .foregroundStyle(theme.foregroundColor)
                 .frame(height: rowHeight, alignment: .leading)
-            Text("   Compiling runner-app")
+            Text(verbatim: "   Compiling runner-app")
                 .foregroundStyle(theme.successColor)
                 .frame(height: rowHeight, alignment: .leading)
-            Text("warning: unused variable `n`")
+            Text(verbatim: "warning: unused variable `n`")
                 .foregroundStyle(theme.warningColor)
                 .frame(height: rowHeight, alignment: .leading)
-            Text("    Finished test in 1.42s")
+            Text(verbatim: "    Finished test in 1.42s")
                 .foregroundStyle(theme.mutedLineColor)
                 .frame(height: rowHeight, alignment: .leading)
             HStack(spacing: 0) {
-                Text("runner main λ ").foregroundStyle(theme.foregroundColor)
+                Text(verbatim: "runner main λ ").foregroundStyle(theme.foregroundColor)
                 cursorView(theme: theme)
             }
             .frame(height: rowHeight, alignment: .leading)

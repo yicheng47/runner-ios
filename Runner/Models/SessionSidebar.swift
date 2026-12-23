@@ -7,10 +7,10 @@ enum SidebarViewMode: String, CaseIterable, Hashable, Identifiable, Sendable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .projects: "Projects"
-        case .active: "Active"
-        case .crews: "Crews"
-        case .roles: "Roles"
+        case .projects: AppLocale.string("Projects")
+        case .active: AppLocale.string(LocalizedStringResource("sidebar.view.active", defaultValue: "Active", comment: "Active sessions view mode"))
+        case .crews: AppLocale.string("Crews")
+        case .roles: AppLocale.string("Roles")
         }
     }
     var symbol: String {
@@ -163,7 +163,14 @@ struct SidebarSearchProjection {
 }
 enum SessionsSection: String, CaseIterable {
     case projects, recents, agents, terminals
-    var title: String { rawValue.capitalized }
+    var title: String {
+        switch self {
+        case .projects: AppLocale.string("Projects")
+        case .recents: AppLocale.string("Recents")
+        case .agents: AppLocale.string("Agents")
+        case .terminals: AppLocale.string("Terminals")
+        }
+    }
 }
 // Host path helpers shared across Sessions, New Project, and pane pickers.
 enum SessionPlace {
@@ -500,7 +507,7 @@ struct RowLocation: Equatable, Sendable {
         }
 
         if distinct.count > 1, !gitTops.isEmpty {
-            let summary = "\(distinct.count) checkouts"
+            let summary = AppLocale.string("\(distinct.count) checkouts")
             let activePrefix = project ?? sharedMainCheckout(in: gitTops).map { SessionPlace.compact($0, home: home) }
             let activeLine: String
             if let activePrefix, !activePrefix.isEmpty {
@@ -529,7 +536,7 @@ struct RowLocation: Equatable, Sendable {
         let paneCwd = firstGit.cwd.flatMap { $0.isEmpty ? nil : $0 } ?? firstCwd
         if git.missing {
             let label = missingBranchLabel(branch: git.branch, top: git.top, cwd: paneCwd)
-            let status = "missing · \(label)"
+            let status = AppLocale.string("missing · \(label)")
             let prefix = project ?? SessionPlace.compact(git.mainCheckout, home: home)
             let activeLine = prefix.isEmpty ? status : "\(prefix) › \(status)"
             return RowLocation(
@@ -598,12 +605,35 @@ struct RowLocation: Equatable, Sendable {
 enum NewSessionKind: String, CaseIterable, Identifiable {
     case chat = "New chat", mission = "New mission", terminal = "New terminal"
     var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .chat: AppLocale.string("New chat")
+        case .mission: AppLocale.string("New mission")
+        case .terminal: AppLocale.string("New terminal")
+        }
+    }
     var request: String { switch self { case .chat: "startChat"; case .mission: "startMission"; case .terminal: "startShell" } }
     var symbol: String { switch self { case .chat: "square.and.pencil"; case .mission: "person.2"; case .terminal: "terminal" } }
     func isSupported(by features: Set<String>) -> Bool { features.contains(request) && (self == .mission || features.contains("layout")) }
 }
 enum SidebarAction: String, CaseIterable, Sendable {
     case rename = "Rename", pin = "Pin", move = "Move to project", fork = "Fork", moveToOwnTab = "Move to its own tab", linkToChat = "Link to chat…", unlink = "Unlink", stop = "Stop", resume = "Resume", stopAll = "Stop all", archive = "Archive", close = "Close terminal"
+    var title: String {
+        switch self {
+        case .rename: AppLocale.string("Rename")
+        case .pin: AppLocale.string(LocalizedStringResource("sidebar.action.pin", defaultValue: "Pin", comment: "Pin a session in the sidebar"))
+        case .move: AppLocale.string("Move to project")
+        case .fork: AppLocale.string("Fork")
+        case .moveToOwnTab: AppLocale.string("Move to its own tab")
+        case .linkToChat: AppLocale.string("Link to chat…")
+        case .unlink: AppLocale.string("Unlink")
+        case .stop: AppLocale.string("Stop")
+        case .resume: AppLocale.string("Resume")
+        case .stopAll: AppLocale.string("Stop all")
+        case .archive: AppLocale.string("Archive")
+        case .close: AppLocale.string("Close terminal")
+        }
+    }
     var symbol: String {
         switch self {
         case .rename: "pencil"; case .pin: "pin"; case .move: "folder"; case .fork: "arrow.triangle.branch"
@@ -674,20 +704,20 @@ enum StatusGlyphKind: Equatable, Hashable {
 
     var accessibilityLabel: String {
         switch self {
-        case .working: "Working"
-        case .idle: "Idle"
-        case .unread: "Unread"
-        case .approval: "Approval needed"
-        case .answer, .needsYou: "Needs you"
-        case .interrupted: "Interrupted"
-        case .stopped: "Stopped"
-        case .error: "Error"
+        case .working: AppLocale.string("Working")
+        case .idle: AppLocale.string("Idle")
+        case .unread: AppLocale.string("Unread")
+        case .approval: AppLocale.string("Approval needed")
+        case .answer, .needsYou: AppLocale.string("Needs you")
+        case .interrupted: AppLocale.string("Interrupted")
+        case .stopped: AppLocale.string("Stopped")
+        case .error: AppLocale.string("Error")
         }
     }
 
     var rollupAccessibilityLabel: String {
         switch self {
-        case .approval, .answer, .needsYou: "Needs you"
+        case .approval, .answer, .needsYou: AppLocale.string("Needs you")
         default: accessibilityLabel
         }
     }
@@ -712,8 +742,12 @@ struct StartingSessionOverlay: Equatable, Sendable {
     let label: String
     let accessibilityLabel: String
 
-    static let chat = StartingSessionOverlay(label: "Starting chat…", accessibilityLabel: "Starting chat")
-    static let terminal = StartingSessionOverlay(label: "Starting terminal…", accessibilityLabel: "Starting terminal")
+    static var chat: Self {
+        StartingSessionOverlay(label: AppLocale.string("Starting chat…"), accessibilityLabel: AppLocale.string("Starting chat"))
+    }
+    static var terminal: Self {
+        StartingSessionOverlay(label: AppLocale.string("Starting terminal…"), accessibilityLabel: AppLocale.string("Starting terminal"))
+    }
 }
 // A row with the missions linked to its chat, drawn as one group in the tab's place.
 struct SidebarItem: Identifiable {
@@ -738,16 +772,16 @@ struct ScopeSummary: Equatable {
         self.state = state
         self.glyph = glyph
     }
-    var countText: String { count == 0 ? "No sessions" : count == 1 ? "1 session" : "\(count) sessions" }
+    var countText: String { count == 0 ? AppLocale.string("No sessions") : AppLocale.string("\(count) sessions") }
     var stateText: String? {
         switch state {
-        case .error: "error"
-        case .needsYou(let count): count == 1 ? "1 needs you" : "\(count) need you"
-        case .working: "working"
-        case .interrupted: "interrupted"
-        case .finished: "finished"
-        case .idle: "idle"
-        case .stopped: "stopped"
+        case .error: AppLocale.string(LocalizedStringResource("scope.state.error", defaultValue: "error", comment: "Lowercase error status in project summary"))
+        case .needsYou(let count): AppLocale.string("\(count) need you")
+        case .working: AppLocale.string(LocalizedStringResource("scope.state.working", defaultValue: "working", comment: "Lowercase working status in project summary"))
+        case .interrupted: AppLocale.string(LocalizedStringResource("scope.state.interrupted", defaultValue: "interrupted", comment: "Lowercase interrupted status in project summary"))
+        case .finished: AppLocale.string(LocalizedStringResource("scope.state.finished", defaultValue: "finished", comment: "Lowercase finished status in project summary"))
+        case .idle: AppLocale.string(LocalizedStringResource("scope.state.idle", defaultValue: "idle", comment: "Lowercase idle status in project summary"))
+        case .stopped: AppLocale.string(LocalizedStringResource("scope.state.stopped", defaultValue: "stopped", comment: "Lowercase stopped status in project summary"))
         case nil: nil
         }
     }
@@ -938,7 +972,7 @@ struct ScopeSummary: Equatable {
             switch node.kind.rawValue {
             case "mission":
                 guard let mission = index.missionsByID[node.id] else { continue }
-                let projectName = node.parent.flatMap { index.projectsByID[$0]?.name } ?? "Recents"
+                let projectName = node.parent.flatMap { index.projectsByID[$0]?.name } ?? AppLocale.string("Recents")
                 var roster: [(id: String, session: Companion.Session)] = []
                 roster.reserveCapacity(mission.members.count)
                 var memberSessionIDs: [String] = []
@@ -1013,7 +1047,7 @@ struct ScopeSummary: Equatable {
                 else { continue }
                 let id = chosen.id
                 let session = chosen.session
-                let projectName = node.parent.flatMap { index.projectsByID[$0]?.name } ?? "Recents"
+                let projectName = node.parent.flatMap { index.projectsByID[$0]?.name } ?? AppLocale.string("Recents")
                 let runtime = Runtime(key: session.runtime)
                 let split = livePanes.count > 1
                 let memberEntries = split ? livePanes : [chosen]
@@ -1044,7 +1078,7 @@ struct ScopeSummary: Equatable {
                 } else if let firstEntry = livePanes.first ?? firstShell {
                     title = firstEntry.session.title
                 } else {
-                    title = "Tab"
+                    title = AppLocale.string(LocalizedStringResource("workspace.tab", defaultValue: "Tab", comment: "Fallback title for an unnamed workspace tab"))
                 }
                 rows.append(.init(
                     destination: .terminal(.init(host: host, local: id)),
@@ -1523,9 +1557,9 @@ struct ScopeSummary: Equatable {
         return overlay
     }
     func menuLabel(_ action: SidebarAction, row: SidebarRow) -> String {
-        if action == .fork && pendingChatPlacements[row.localID] != nil { return "Retry placing fork" }
+        if action == .fork && pendingChatPlacements[row.localID] != nil { return AppLocale.string("Retry placing fork") }
         if action == .unlink { return unlinkMissionLabel(row.localID) }
-        return action == .pin && row.pinned ? "Unpin" : action.rawValue
+        return action == .pin && row.pinned ? AppLocale.string("Unpin") : action.title
     }
     func swipeActions(for row: SidebarRow, leading: Bool) -> [SidebarAction] {
         actions(for: row).filter { leading ? $0 == .pin : [.stop, .stopAll, .resume, .archive, .close].contains($0) }
@@ -1555,8 +1589,8 @@ struct ScopeSummary: Equatable {
     }
 
     func unlinkMissionLabel(_ id: String) -> String {
-        guard let title = linkedChatTitle(forMission: id), !title.isEmpty else { return "Unlink" }
-        return "Unlink from \(title)"
+        guard let title = linkedChatTitle(forMission: id), !title.isEmpty else { return AppLocale.string("Unlink") }
+        return AppLocale.string("Unlink from \(title)")
     }
 
     func directChats(inTab tab: Companion.Tab) -> [String] {

@@ -59,7 +59,7 @@ struct SettingsView: View {
                 Panel(cornerRadius: 14) {
                     NavigationLink(value: AppDestination.settingsPage(.computers)) {
                         SettingsRow(
-                            title: "Computers",
+                            title: AppLocale.string("Computers"),
                             detail: store.computersSummary,
                             detailDot: store.account.credential == nil && !store.pairedHosts.isEmpty ? Palette.accent : nil,
                             symbol: "desktopcomputer"
@@ -71,7 +71,7 @@ struct SettingsView: View {
                     SettingsSeparator()
 
                     NavigationLink(value: AppDestination.settingsPage(.appearance)) {
-                        SettingsRow(title: "Appearance", detail: store.appearance.summary(for: store.systemScheme), symbol: "sparkles")
+                        SettingsRow(title: AppLocale.string("Appearance"), detail: store.appearance.summary(for: store.systemScheme), symbol: "sparkles")
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("settings.appearance")
@@ -79,7 +79,7 @@ struct SettingsView: View {
                     SettingsSeparator()
 
                     NavigationLink(value: AppDestination.settingsPage(.terminal)) {
-                        SettingsRow(title: "Terminal", detail: store.preferences.terminalSummary, symbol: "terminal")
+                        SettingsRow(title: AppLocale.string("Terminal"), detail: store.preferences.terminalSummary, symbol: "terminal")
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("settings.terminal")
@@ -88,7 +88,7 @@ struct SettingsView: View {
 
                 Panel(cornerRadius: 14) {
                     NavigationLink(value: AppDestination.settingsPage(.about)) {
-                        SettingsRow(title: "About", detail: AppVersionInfo.shortLabel(), symbol: "info.circle")
+                        SettingsRow(title: AppLocale.string("About"), detail: AppVersionInfo.shortLabel(), symbol: "info.circle")
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("settings.about")
@@ -96,7 +96,7 @@ struct SettingsView: View {
                     SettingsSeparator()
 
                     Link(destination: AppLinks.help) {
-                        SettingsRow(title: "Help & Feedback", symbol: "lifepreserver", external: true)
+                        SettingsRow(title: AppLocale.string("Help & Feedback"), symbol: "lifepreserver", external: true)
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("settings.help")
@@ -145,7 +145,7 @@ struct SettingsDetailView: View {
         }
         .foregroundStyle(Palette.text)
         .background(Palette.background)
-        .navigationTitle(page.rawValue)
+        .navigationTitle(page.title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarAppearanceSync()
         .toolbar {
@@ -173,25 +173,25 @@ struct SettingsDetailView: View {
                     .padding(.top, 20)
                     .padding(.bottom, 10)
 
-                SettingsSection(title: "Signed in", detail: true)
+                SettingsSection(title: AppLocale.string("Signed in"), detail: true)
                 Panel(cornerRadius: 14) {
                     SettingsDetailRow(title: "Runner Hub", value: "runner.yeelinks.com.cn")
                     SettingsSeparator()
-                    SettingsDetailRow(title: "This iPhone", value: "iPhone")
+                    SettingsDetailRow(title: AppLocale.string("This iPhone"), value: "iPhone")
                 }
 
                 Panel(cornerRadius: 14) {
                     Button(role: .destructive) {
                         Task { await store.signOut() }
                     } label: {
-                        SettingsDangerRow(title: "Sign out", symbol: "rectangle.portrait.and.arrow.right")
+                        SettingsDangerRow(title: AppLocale.string("Sign out"), symbol: "rectangle.portrait.and.arrow.right")
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("settings.signOut")
                 }
                 .padding(.top, 22)
 
-                SettingsNote(text: store.account.signOutMessage ?? "Sign out removes this iPhone from your account. Paired computers stay paired, so signing in again needs no re-pairing.")
+                SettingsNote(text: store.account.signOutMessage ?? AppLocale.string("Sign out removes this iPhone from your account. Paired computers stay paired, so signing in again needs no re-pairing."))
             } else {
                 Panel(cornerRadius: 14) {
                     Button {

@@ -163,7 +163,11 @@ struct SessionsView: View {
                 ContentUnavailableView {
                     Label("Turned off", systemImage: "power")
                 } description: {
-                    Text("Turn on a route to reconnect to \(store.sessionsComputerName ?? "this computer").")
+                    if let name = store.sessionsComputerName {
+                        Text("Turn on a route to reconnect to \(name).")
+                    } else {
+                        Text("Turn on a route to reconnect to this computer.")
+                    }
                 } actions: {
                     Button("Manage routes") { open(.host(id)) }
                         .foregroundStyle(Palette.accentText)
@@ -175,7 +179,7 @@ struct SessionsView: View {
                 ContentUnavailableView {
                     Label("Can’t reach Runner Hub", systemImage: "wifi.slash")
                 } description: {
-                    Text(store.directoryError ?? "Runner Hub is unavailable. Try again.")
+                    Text(store.directoryError ?? AppLocale.string("Runner Hub is unavailable. Try again."))
                 }
                 .accessibilityIdentifier("sessions.directoryUnavailable")
             } else {
@@ -393,7 +397,7 @@ struct SessionsView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(loading)
-                .accessibilityLabel(loading ? "View" : "View, \(view.title)")
+                .accessibilityLabel(loading ? AppLocale.string("View") : AppLocale.string("View, \(view.title)"))
                 .accessibilityIdentifier("sessions.viewSwitcher")
                 Spacer(minLength: 4)
                 HStack(spacing: 0) {
@@ -496,7 +500,7 @@ struct SessionsView: View {
         let finding = store.isLoadingDirectory && store.sessionsComputerName == nil
         let canSwitch = !store.pairedHosts.isEmpty
         let unavailable = store.isDirectoryUnavailable && !canSwitch
-        let name = store.sessionsComputerName ?? (finding ? "Finding computers…" : unavailable ? "Runner Hub" : "No computer")
+        let name = store.sessionsComputerName ?? (finding ? AppLocale.string("Finding computers…") : unavailable ? "Runner Hub" : AppLocale.string("No computer"))
         let pill = store.computerPillStatus(id)
         let activeRoute = (host?.state == .connected) ? host?.activeRoute : nil
         return Button { toggle(.host) } label: {
@@ -534,7 +538,12 @@ struct SessionsView: View {
     private func computerPillSubtitle(_ pill: ComputerPillStatus) -> Text {
         guard let highlight = pill.highlight else { return Text(pill.text).foregroundStyle(Palette.secondary) }
         let color = highlight.tier == .slow ? Palette.warning : Palette.danger
-        return Text("\(Text(pill.text).foregroundStyle(Palette.secondary))\(Text(highlight.spokenLabel).fontWeight(.semibold).foregroundStyle(color))")
+        var base = AttributedString(pill.text)
+        base.foregroundColor = Palette.secondary
+        var suffix = AttributedString(highlight.spokenLabel)
+        suffix.foregroundColor = color
+        suffix.inlinePresentationIntent = .stronglyEmphasized
+        return Text(base + suffix)
     }
     private func toggle(_ value: ToolbarMenu) {
         dragController.cancel()
@@ -594,7 +603,7 @@ struct SessionsView: View {
             switch menu {
             case .host:
                 let open = host.map { HostID(rawValue: $0.computer.id) }
-                viewMenuSection("COMPUTERS")
+                viewMenuSection(AppLocale.string("COMPUTERS"))
                     .onAppear { store.setRouteSurface(.selector, visible: true) }
                     .onDisappear { store.setRouteSurface(.selector, visible: false) }
                 ForEach(store.pairedHosts) { computer in
@@ -618,11 +627,11 @@ struct SessionsView: View {
             case .view:
                 let crewsCount = host?.catalog.map { NewSessionPickerCatalog.crews(in: $0).count }
                 let rolesCount = host?.catalog.map { NewSessionPickerCatalog.roles(in: $0).count }
-                viewMenuSection("VIEWS")
+                viewMenuSection(AppLocale.string("VIEWS"))
                 viewMenuItem(.projects, count: nil)
                 viewMenuItem(.active, count: nil)
                 menuDivider
-                viewMenuSection("TEAM")
+                viewMenuSection(AppLocale.string("TEAM"))
                 viewMenuItem(.crews, count: crewsCount)
                 viewMenuItem(.roles, count: rolesCount)
             case .new: EmptyView()
@@ -712,7 +721,7 @@ struct SessionsView: View {
         let pinned = projection.pinned, projects = projection.projects, recents = projection.recents
         let locationOf: (SidebarRow) -> RowLocation = { projection.location(of: $0, on: host) }
         if !pinned.isEmpty {
-            sectionLabel("Pinned")
+            sectionLabel(AppLocale.string("Pinned"))
             ForEach(pinned) { item in itemRows(item, host, locationOf: locationOf) }
         }
         if !projects.isEmpty {
@@ -733,7 +742,7 @@ struct SessionsView: View {
             sectionHeader(.recents, count: projection.recentsRowCount, on: id)
             if store.isOpen(.recents, on: id) { ForEach(recents) { item in itemRows(item, host, locationOf: locationOf) } }
         }
-        if projection.isEmpty { emptyRow("No sessions on \(host.computer.name)") }
+        if projection.isEmpty { emptyRow(AppLocale.string("No sessions on \(host.computer.name)")) }
     }
     private func projectRow(_ host: HostStore, _ project: Companion.Project, open: Bool, summary: ScopeSummary, on id: HostID) -> some View {
         let empty = summary.count == 0
@@ -749,7 +758,7 @@ struct SessionsView: View {
                     if let glyph = summary.glyph {
                         StatusGlyph(kind: glyph, size: .regular, label: glyph.rollupAccessibilityLabel)
                     } else if !empty {
-                        Text("\(summary.count)").uiFont(.meta).foregroundStyle(Palette.muted)
+                        Text(verbatim: "\(summary.count)").uiFont(.meta).foregroundStyle(Palette.muted)
                     }
                 }
             }.padding(.horizontal, 10).padding(.vertical, 6).frame(minHeight: projectRowMinHeight).contentShape(Rectangle())
@@ -765,7 +774,7 @@ struct SessionsView: View {
                 if host.canDeleteProject { Button("Delete project", role: .destructive) { askToDeleteProject(host, project: project.id) } }
             }
             .accessibilityLabel(project.name)
-            .accessibilityValue([open ? "Expanded" : "Collapsed", open || empty ? nil : (summary.glyph?.rollupAccessibilityLabel ?? "\(summary.count)")].compactMap(\.self).joined(separator: ", "))
+            .accessibilityValue([open ? AppLocale.string("Expanded") : AppLocale.string("Collapsed"), open || empty ? nil : (summary.glyph?.rollupAccessibilityLabel ?? "\(summary.count)")].compactMap(\.self).joined(separator: ", "))
             .accessibilityIdentifier("sessions.project.\(project.id)")
             .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
     }
@@ -774,10 +783,10 @@ struct SessionsView: View {
         let id = HostID(rawValue: host.computer.id)
         let locationOf: (SidebarRow) -> RowLocation = { projection.location(of: $0, on: host) }
         if projection.isEmpty {
-            emptyRow("Nothing active on \(host.computer.name)")
+            emptyRow(AppLocale.string("Nothing active on \(host.computer.name)"))
         }
         if !projection.pinned.isEmpty {
-            sectionLabel("Pinned")
+            sectionLabel(AppLocale.string("Pinned"))
             ForEach(projection.pinned) { item in itemRows(item, host, active: true, locationOf: locationOf) }
         }
         if !projection.agents.isEmpty {
@@ -796,7 +805,7 @@ struct SessionsView: View {
     @ViewBuilder private func searchList(_ host: HostStore) -> some View {
         let results = host.searchSidebar(search)
         let rows = results.rows, projects = results.projects
-        sectionLabel("On \(host.computer.name)", count: rows.count + projects.count)
+        sectionLabel(AppLocale.string("On \(host.computer.name)"), count: rows.count + projects.count)
         ForEach(rows) { row in sidebarRow(row, host, projectName: true, location: results.location(of: row, on: host)) }
         ForEach(projects, id: \.id) { project in projectResult(host, project) }
     }
@@ -831,7 +840,7 @@ struct SessionsView: View {
         HStack(spacing: 8) {
             Text(title.uppercased()).foregroundStyle(Palette.secondary)
             Spacer(minLength: 0)
-            if let count { Text("\(count)").foregroundStyle(Palette.muted) }
+            if let count { Text(verbatim: "\(count)").foregroundStyle(Palette.muted) }
             if let chevron { Image(systemName: chevron).uiScaledFont(13, weight: .semibold, relativeTo: .subheadline).foregroundStyle(Palette.secondary).frame(width: 15) }
         }.font(.system(size: headerSize, weight: .semibold)).padding(.top, 14).frame(minHeight: sectionMinHeight).contentShape(Rectangle())
     }
@@ -848,7 +857,7 @@ struct SessionsView: View {
             sectionContent(section.title, count: count, chevron: open ? "chevron.down" : "chevron.right")
         }.buttonStyle(.plain)
             .accessibilityLabel(section.title)
-            .accessibilityValue([open ? "Expanded" : "Collapsed", count.map(String.init)].compactMap(\.self).joined(separator: ", "))
+            .accessibilityValue([open ? AppLocale.string("Expanded") : AppLocale.string("Collapsed"), count.map(String.init)].compactMap(\.self).joined(separator: ", "))
             .accessibilityIdentifier("sessions.section.\(section.rawValue)")
             .listRowInsets(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10)).listRowSeparator(.hidden).listRowBackground(Color.clear)
     }
@@ -955,12 +964,12 @@ struct SessionsView: View {
             .listRowBackground(Group { if let link, active { GroupTint(position: link).fill(Palette.groupTint) } else { Color.clear } })
     }
     private func unlinkDropZone(_ host: HostStore, mission: String) -> some View {
-        let chatTitle = host.linkedChatTitle(forMission: mission) ?? "chat"
+        let chatTitle = host.linkedChatTitle(forMission: mission)
         let targeted = dragController.dragState?.target == .unlinkBanner
         return HStack(spacing: 10) {
             Image(systemName: "cable.connector.slash")
                 .font(.system(size: 14, weight: .semibold))
-            Text("Drop here to unlink from \(chatTitle)")
+            Text(chatTitle.map { AppLocale.string("Drop here to unlink from \($0)") } ?? AppLocale.string("Drop here to unlink from chat"))
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
         }
@@ -1178,7 +1187,7 @@ struct SessionsView: View {
             defer { directStarting = false }
             do {
                 let catalog = try await host.loadCatalog()
-                guard let project = catalog.projects.first(where: { $0.id == project }) else { throw ServiceFailure(code: "notFound", message: "The project no longer exists.") }
+                guard let project = catalog.projects.first(where: { $0.id == project }) else { throw ServiceFailure(code: "notFound", message: AppLocale.string("The project no longer exists.")) }
                 startNavigation.pending = try await host.start(.init(kind: .terminal, project: project.id, folder: project.path), grid: grid)
             } catch let failure as SessionPlacementFailure {
                 pendingPlacements[HostID(rawValue: host.computer.id)] = failure.placement
@@ -1193,7 +1202,7 @@ struct SessionsView: View {
             do {
                 startNavigation.pending = try await host.retryPlacement(placement)
                 pendingPlacements.removeValue(forKey: HostID(rawValue: host.computer.id))
-            } catch { startError = error.localizedDescription }
+            } catch { startError = (error as? ServiceFailure)?.message ?? error.localizedDescription }
         }
     }
 }
@@ -1232,14 +1241,14 @@ private struct PairingGuide: View {
                     VStack(spacing: 8) {
                         Text("No computers paired").uiFont(.title2, weight: .bold).foregroundStyle(Palette.text)
                         Text(store.account.credential != nil
-                            ? "Pair a computer to see its sessions here. If you’re away, use its relay PIN."
-                            : "Pair a computer to see its sessions here.").uiFont(.subbody).foregroundStyle(Palette.secondary)
+                            ? AppLocale.string("Pair a computer to see its sessions here. If you’re away, use its relay PIN.")
+                            : AppLocale.string("Pair a computer to see its sessions here.")).uiFont(.subbody).foregroundStyle(Palette.secondary)
                     }
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     VStack(spacing: 16) {
-                        step("1", title: "Open pairing on your computer", detail: "In Runner, open Settings → Remote access. Turn on Local network or Tailscale, then click Pair a device.")
-                        step("2", title: "Pair this iPhone", detail: "Scan the QR code or paste the pairing link from your computer.")
+                        step("1", title: AppLocale.string("Open pairing on your computer"), detail: AppLocale.string("In Runner, open Settings → Remote access. Turn on Local network or Tailscale, then click Pair a device."))
+                        step("2", title: AppLocale.string("Pair this iPhone"), detail: AppLocale.string("Scan the QR code or paste the pairing link from your computer."))
                     }.padding(16).background(Palette.panel, in: RoundedRectangle(cornerRadius: 14))
                     Button { store.presentPairing() } label: {
                         HStack(spacing: 8) {

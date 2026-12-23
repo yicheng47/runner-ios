@@ -999,7 +999,7 @@ final class DisplayTerminalView: UITerminalView, UIScrollViewDelegate {
         pan.isEnabled = false
         addGestureRecognizer(pan)
         isAccessibilityElement = true
-        accessibilityLabel = "Terminal, scroll to explore output"
+        accessibilityLabel = AppLocale.string("Terminal, scroll to explore output")
         accessibilityIdentifier = "terminal.renderer"
     }
     private func configureSelectionRecognizers() {
@@ -1190,13 +1190,13 @@ final class DisplayTerminalView: UITerminalView, UIScrollViewDelegate {
         return items
     }
     private func makeCopyAction(snapshot: String) -> UIAction {
-        UIAction(title: "Copy", identifier: UIAction.Identifier("terminal.copy")) { [weak self] _ in
+        UIAction(title: AppLocale.string("Copy"), identifier: UIAction.Identifier("terminal.copy")) { [weak self] _ in
             _ = self?.copySnapshotToPasteboard(snapshot)
         }
     }
     private func makeSelectAllAction(at point: CGPoint) -> UIAction {
         UIAction(
-            title: "Select All",
+            title: AppLocale.string("Select All"),
             identifier: UIAction.Identifier("terminal.selectAll"),
             attributes: [.keepsMenuPresented]
         ) { [weak self] _ in
@@ -1204,7 +1204,7 @@ final class DisplayTerminalView: UITerminalView, UIScrollViewDelegate {
         }
     }
     private func makePasteAction() -> UIAction {
-        UIAction(title: "Paste", identifier: UIAction.Identifier("terminal.paste")) { [weak self] _ in
+        UIAction(title: AppLocale.string("Paste"), identifier: UIAction.Identifier("terminal.paste")) { [weak self] _ in
             self?.paste(nil)
         }
     }

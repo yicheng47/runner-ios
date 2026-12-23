@@ -8,7 +8,13 @@ enum TerminalCursorShape: String, Codable, CaseIterable, Hashable, Identifiable,
     case underline = "Underline"
 
     var id: String { rawValue }
-    var title: String { rawValue }
+    var title: String {
+        switch self {
+        case .block: AppLocale.string(LocalizedStringResource("terminal.cursor.block", defaultValue: "Block", comment: "Block terminal cursor shape"))
+        case .bar: AppLocale.string(LocalizedStringResource("terminal.cursor.bar", defaultValue: "Bar", comment: "Bar terminal cursor shape"))
+        case .underline: AppLocale.string(LocalizedStringResource("terminal.cursor.underline", defaultValue: "Underline", comment: "Underline terminal cursor shape"))
+        }
+    }
 
     var ghosttyStyle: TerminalCursorStyle {
         switch self {
@@ -24,7 +30,12 @@ enum TerminalTypingMode: String, Codable, CaseIterable, Hashable, Identifiable, 
     case draft = "Draft"
 
     var id: String { rawValue }
-    var title: String { rawValue }
+    var title: String {
+        switch self {
+        case .live: AppLocale.string(LocalizedStringResource("terminal.typing.live", defaultValue: "Live", comment: "Live terminal typing mode"))
+        case .draft: AppLocale.string(LocalizedStringResource("terminal.typing.draft", defaultValue: "Draft", comment: "Draft terminal typing mode"))
+        }
+    }
 }
 
 enum TerminalKeyRowKind: String, CaseIterable, Hashable, Identifiable, Sendable {
@@ -32,7 +43,12 @@ enum TerminalKeyRowKind: String, CaseIterable, Hashable, Identifiable, Sendable 
     case shells = "Shells"
 
     var id: String { rawValue }
-    var title: String { rawValue }
+    var title: String {
+        switch self {
+        case .agents: AppLocale.string("Agents")
+        case .shells: AppLocale.string("Shells")
+        }
+    }
     var isShell: Bool { self == .shells }
 }
 
@@ -60,20 +76,20 @@ enum TerminalKeyRole: String, Codable, CaseIterable, Hashable, Identifiable, Sen
 
     var title: String {
         switch self {
-        case .escape: "Escape"
-        case .controlC: "Control C"
-        case .control: "Control"
-        case .tab: "Tab"
-        case .paste: "Paste"
-        case .returnKey: "Return"
-        case .controlD: "Control D"
-        case .alt: "Alt"
-        case .pipe: "Pipe"
-        case .slash: "Slash"
-        case .atSign: "At sign"
-        case .controlR: "Control R"
-        case .tilde: "Tilde"
-        case .shiftTab: "Shift Tab"
+        case .escape: AppLocale.string("Escape")
+        case .controlC: AppLocale.string("Control C")
+        case .control: AppLocale.string("Control")
+        case .tab: AppLocale.string(LocalizedStringResource("terminal.key.tab", defaultValue: "Tab", comment: "Tab keyboard key"))
+        case .paste: AppLocale.string("Paste")
+        case .returnKey: AppLocale.string("Return")
+        case .controlD: AppLocale.string("Control D")
+        case .alt: AppLocale.string("Alt")
+        case .pipe: AppLocale.string("Pipe")
+        case .slash: AppLocale.string("Slash")
+        case .atSign: AppLocale.string("At sign")
+        case .controlR: AppLocale.string("Control R")
+        case .tilde: AppLocale.string("Tilde")
+        case .shiftTab: AppLocale.string("Shift Tab")
         }
     }
 
@@ -143,8 +159,8 @@ enum TerminalKeyRole: String, Codable, CaseIterable, Hashable, Identifiable, Sen
 
     var accessibilityLabel: String {
         switch self {
-        case .control: "Control modifier"
-        case .alt: "Alt modifier"
+        case .control: AppLocale.string("Control modifier")
+        case .alt: AppLocale.string("Alt modifier")
         default: title
         }
     }
@@ -180,7 +196,14 @@ enum UITextSizePreset: String, Codable, CaseIterable, Hashable, Identifiable, Se
     static let presets: [UITextSizePreset] = [.compact, .default, .large, .extraLarge]
 
     var id: String { rawValue }
-    var title: String { rawValue }
+    var title: String {
+        switch self {
+        case .compact: AppLocale.string("Compact")
+        case .default: AppLocale.string("Default")
+        case .large: AppLocale.string("Large")
+        case .extraLarge: AppLocale.string("XL")
+        }
+    }
 
     var index: Int {
         Self.presets.firstIndex(of: self) ?? 1
@@ -305,6 +328,14 @@ enum ThemeIntent: String, Codable, CaseIterable, Sendable {
     case light = "Light"
     case dark = "Dark"
 
+    var title: String {
+        switch self {
+        case .auto: AppLocale.string("Auto")
+        case .light: AppLocale.string("Light")
+        case .dark: AppLocale.string("Dark")
+        }
+    }
+
     var preferredScheme: ColorScheme? {
         switch self {
         case .auto: nil
@@ -373,7 +404,7 @@ struct AppearancePreferences: Codable, Equatable, Sendable {
     }
 
     func summary(for system: ColorScheme) -> String {
-        "\(mode.rawValue) · \(theme(for: system).title) · \(textSize.pointSizeLabel)"
+        "\(mode.title) · \(theme(for: system).title) · \(textSize.pointSizeLabel)"
     }
 }
 
