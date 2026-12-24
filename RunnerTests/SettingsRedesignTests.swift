@@ -1,6 +1,7 @@
 import CoreText
 import Foundation
 import GhosttyTerminal
+import SwiftUI
 import Testing
 import UIKit
 @testable import Runner
@@ -653,5 +654,145 @@ struct SettingsRedesignTests {
         #expect(GhosttyViewport.pinchedFontSize(from: 12, scale: 0.4) == 10)
         #expect(GhosttyViewport.pinchedFontSize(from: 14, scale: .nan) == 14)
         #expect(GhosttyViewport.pinchedFontSize(from: 14, scale: 0) == 14)
+    }
+
+    @Test func settingsViewLanguageRowFollowsTerminalLocalizesAndOpensAppSettings() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousKey = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 375, height: 667)
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previousKey?.makeKey()
+        }
+
+        let suite = "SettingsLanguageRow.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = Hosts(defaults: defaults, keychain: KeychainStore(service: suite))
+
+        func findA11y(identifier: String, in root: AnyObject) -> NSObject? {
+            if let obj = root as? NSObject,
+               let id = obj.value(forKey: "accessibilityIdentifier") as? String,
+               id == identifier {
+                return obj
+            }
+            if let obj = root as? NSObject {
+                if let elements = obj.accessibilityElements {
+                    for child in elements {
+                        if let found = findA11y(identifier: identifier, in: child as AnyObject) { return found }
+                    }
+                } else {
+                    let count = obj.accessibilityElementCount()
+                    if count != NSNotFound && count > 0 {
+                        for idx in 0..<count {
+                            if let child = obj.accessibilityElement(at: idx),
+                               let found = findA11y(identifier: identifier, in: child as AnyObject) {
+                                return found
+                            }
+                        }
+                    }
+                }
+            }
+            if let view = root as? UIView {
+                for sub in view.subviews {
+                    if let found = findA11y(identifier: identifier, in: sub) { return found }
+                }
+            }
+            return nil
+        }
+
+        func frame(of element: NSObject) -> CGRect {
+            if let view = element as? UIView {
+                return view.convert(view.bounds, to: window)
+            }
+            return element.accessibilityFrame
+        }
+
+        func waitFor(_ predicate: () -> Bool) async -> Bool {
+            for _ in 0..<80 {
+                window.setNeedsLayout()
+                window.layoutIfNeeded()
+                if predicate() { return true }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            return predicate()
+        }
+
+        let expectedSettingsURL = try #require(URL(string: UIApplication.openSettingsURLString))
+        let scenarios: [(identifier: String, expectedTitle: String, expectedDetail: String, expectedTerminal: String, textSize: UITextSizePreset)] = [
+            ("en", "Language", "English", "Terminal", .default),
+            ("zh-Hans", "语言", "简体中文", "终端", .extraLarge),
+            ("zh-Hant", "Language", "English", "Terminal", .default),
+        ]
+
+        for scenario in scenarios {
+            let locale = Locale(identifier: scenario.identifier)
+            var openedURLs: [URL] = []
+
+            try await AppLocale.$override.withValue(locale) {
+                window.rootViewController = UIHostingController(
+                    rootView: NavigationStack {
+                        SettingsView()
+                    }
+                    .environment(store)
+                    .environment(\.locale, locale)
+                    .environment(\.uiTextSize, scenario.textSize)
+                    .environment(\.openURL, OpenURLAction { url in
+                        openedURLs.append(url)
+                        return .handled
+                    })
+                )
+
+                #expect(await waitFor {
+                    findA11y(identifier: "settings.computers", in: window) != nil
+                        && findA11y(identifier: "settings.appearance", in: window) != nil
+                        && findA11y(identifier: "settings.terminal", in: window) != nil
+                        && findA11y(identifier: "settings.language", in: window) != nil
+                        && findA11y(identifier: "settings.about", in: window) != nil
+                        && findA11y(identifier: "settings.help", in: window) != nil
+                }, "Expected all Settings rows in \(scenario.identifier)")
+
+                let computers = try #require(findA11y(identifier: "settings.computers", in: window))
+                let appearance = try #require(findA11y(identifier: "settings.appearance", in: window))
+                let terminal = try #require(findA11y(identifier: "settings.terminal", in: window))
+                let language = try #require(findA11y(identifier: "settings.language", in: window))
+                let about = try #require(findA11y(identifier: "settings.about", in: window))
+                let help = try #require(findA11y(identifier: "settings.help", in: window))
+
+                let computersFrame = frame(of: computers)
+                let appearanceFrame = frame(of: appearance)
+                let terminalFrame = frame(of: terminal)
+                let languageFrame = frame(of: language)
+                let aboutFrame = frame(of: about)
+                let helpFrame = frame(of: help)
+
+                // Exact order: Computers -> Appearance -> Terminal -> Language (same panel), then About -> Help.
+                #expect(computersFrame.maxY <= appearanceFrame.minY + 1)
+                #expect(appearanceFrame.maxY <= terminalFrame.minY + 1)
+                #expect(terminalFrame.maxY <= languageFrame.minY + 1)
+                let terminalToLanguageGap = languageFrame.minY - terminalFrame.maxY
+                let languageToAboutGap = aboutFrame.minY - languageFrame.maxY
+                #expect(terminalToLanguageGap >= -1 && terminalToLanguageGap <= 3, "Language should sit directly below Terminal inside the middle panel, gap=\(terminalToLanguageGap)")
+                #expect(languageToAboutGap >= 14, "Language should sit above the 18 pt gap before About, gap=\(languageToAboutGap)")
+                #expect(aboutFrame.maxY <= helpFrame.minY + 1)
+
+                // No horizontal clipping at 375 pt.
+                #expect(languageFrame.minX >= 0 && languageFrame.maxX <= 375.5)
+                #expect(languageFrame.height >= 55)
+
+                let terminalLabel = terminal.accessibilityLabel ?? ""
+                let languageLabel = language.accessibilityLabel ?? ""
+                #expect(terminalLabel.contains(scenario.expectedTerminal), "Expected '\(scenario.expectedTerminal)' in '\(terminalLabel)'")
+                #expect(languageLabel.contains(scenario.expectedTitle), "Expected '\(scenario.expectedTitle)' in '\(languageLabel)'")
+                #expect(languageLabel.contains(scenario.expectedDetail), "Expected '\(scenario.expectedDetail)' in '\(languageLabel)'")
+
+                #expect(language.accessibilityActivate())
+                #expect(await waitFor { !openedURLs.isEmpty })
+                #expect(openedURLs == [expectedSettingsURL])
+            }
+        }
     }
 }

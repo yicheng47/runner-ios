@@ -1,7 +1,10 @@
 import SwiftUI
+import UIKit
 
 struct SettingsView: View {
     @Environment(Hosts.self) private var store
+    @Environment(\.locale) private var locale
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         ScrollView {
@@ -83,6 +86,23 @@ struct SettingsView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("settings.terminal")
+
+                    SettingsSeparator()
+
+                    Button {
+                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                            openURL(url)
+                        }
+                    } label: {
+                        SettingsRow(
+                            title: AppLocale.string("Language"),
+                            detail: AppLocale.activeLanguageDisplayName(environmentLocale: locale),
+                            symbol: "globe",
+                            external: true
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("settings.language")
                 }
                 .padding(.top, 18)
 

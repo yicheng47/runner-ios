@@ -147,6 +147,71 @@ struct LocalizationTests {
         #expect(settingsTitle(for: "zh-Hant-TW") == "Settings")
     }
 
+    @Test func activeLanguageDisplayNameResolvesSupportedLocalesAndEnglishFallbacks() {
+        let cases: [(String, String)] = [
+            ("en", "English"),
+            ("en_US", "English"),
+            ("en_GB", "English"),
+            ("en_CN", "English"),
+            ("zh-Hans", "简体中文"),
+            ("zh-Hans_CN", "简体中文"),
+            ("zh-Hans_US", "简体中文"),
+            ("zh_CN", "简体中文"),
+            ("zh-Hant", "English"),
+            ("zh-Hant_TW", "English"),
+            ("zh-Hant_HK", "English"),
+            ("zh_TW", "English"),
+            ("fr", "English"),
+            ("ja", "English"),
+        ]
+
+        for (identifier, expected) in cases {
+            let locale = Locale(identifier: identifier)
+            #expect(AppLocale.languageDisplayName(for: locale) == expected, "languageDisplayName for \(identifier)")
+            let overridden = AppLocale.$override.withValue(locale) {
+                AppLocale.activeLanguageDisplayName(
+                    environmentLocale: Locale(identifier: "fr"),
+                    preferredLocalizations: ["fr"]
+                )
+            }
+            #expect(overridden == expected, "AppLocale.override activeLanguageDisplayName for \(identifier)")
+        }
+
+        // Without AppLocale.override, bundle preferred localizations drive the active UI language,
+        // while an explicit non-default SwiftUI environment locale takes precedence for tests/previews.
+        #expect(AppLocale.activeLanguageDisplayName(preferredLocalizations: ["en"]) == "English")
+        #expect(AppLocale.activeLanguageDisplayName(preferredLocalizations: ["zh-Hans"]) == "简体中文")
+        #expect(AppLocale.activeLanguageDisplayName(preferredLocalizations: ["Base", "zh-Hans"]) == "简体中文")
+        #expect(AppLocale.activeLanguageDisplayName(preferredLocalizations: ["zh-Hant"]) == "English")
+        #expect(AppLocale.activeLanguageDisplayName(preferredLocalizations: ["fr"]) == "English")
+        #expect(AppLocale.activeLanguageDisplayName(preferredLocalizations: ["ja"]) == "English")
+
+        #expect(
+            AppLocale.activeLanguageDisplayName(
+                environmentLocale: .current,
+                preferredLocalizations: ["zh-Hans"]
+            ) == "简体中文"
+        )
+        #expect(
+            AppLocale.activeLanguageDisplayName(
+                environmentLocale: .current,
+                preferredLocalizations: ["en"]
+            ) == "English"
+        )
+        #expect(
+            AppLocale.activeLanguageDisplayName(
+                environmentLocale: Locale(identifier: "zh-Hans"),
+                preferredLocalizations: ["en"]
+            ) == "简体中文"
+        )
+        #expect(
+            AppLocale.activeLanguageDisplayName(
+                environmentLocale: Locale(identifier: "zh-Hant"),
+                preferredLocalizations: ["zh-Hans"]
+            ) == "English"
+        )
+    }
+
     @Test func disambiguatedHomographsResolveDistinctTranslations() {
         AppLocale.$override.withValue(Self.en) {
             #expect(AppLocale.string(LocalizedStringResource("mission.question.dismiss", defaultValue: "Dismiss")) == "Dismiss")

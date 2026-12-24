@@ -23,6 +23,32 @@ enum AppLocale {
         return String(localized: resolved)
     }
 
+    static func languageDisplayName(for locale: Locale) -> String {
+        let language = locale.language
+        if language.languageCode == .chinese, language.script == .hanSimplified {
+            return "简体中文"
+        }
+        return "English"
+    }
+
+    static func activeLanguageDisplayName(
+        environmentLocale: Locale? = nil,
+        preferredLocalizations: [String] = Bundle.main.preferredLocalizations
+    ) -> String {
+        if let override {
+            return languageDisplayName(for: override)
+        }
+        if let environmentLocale,
+           environmentLocale.identifier != Locale.current.identifier,
+           environmentLocale.identifier != Locale.autoupdatingCurrent.identifier {
+            return languageDisplayName(for: environmentLocale)
+        }
+        if let preferred = preferredLocalizations.first(where: { $0 != "Base" }) {
+            return languageDisplayName(for: Locale(identifier: preferred))
+        }
+        return languageDisplayName(for: environmentLocale ?? .current)
+    }
+
     static func parseISO8601(_ value: String) -> Date? {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         let pattern = /^([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt]([0-9]{2}):([0-9]{2}):([0-9]{2})(\.[0-9]+)?(?:[Zz]|[+-]([0-9]{2}):?([0-9]{2}))$/
