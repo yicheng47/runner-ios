@@ -2905,6 +2905,53 @@ import UIKit
         #expect(TerminalGrid(size: CGSize(width: 320, height: 400), cellSize: .zero) == TerminalGrid(columns: 20, rows: 8))
     }
 
+    @Test func viewportInsetsRendererMarginsAndMatchesGridProbe() async throws {
+        let renderer = GhosttyRuntime.state().makePlatformView!() as! DisplayTerminalView
+        renderer.contentScaleFactor = 2
+        let view = GhosttyViewport(renderer: renderer)
+        let viewportSize = CGSize(width: 324, height: 408)
+        let cell = CGSize(width: 8, height: 16)
+        let expectedInset = GhosttyViewport.insetSize(for: viewportSize)
+        #expect(expectedInset == CGSize(width: 308, height: 400))
+        let expectedGrid = TerminalGrid(size: expectedInset, cellSize: cell)
+        #expect(expectedGrid == TerminalGrid(columns: 38, rows: 25))
+
+        var reportedGrids: [TerminalGrid] = []
+        view.onGrid = { reportedGrids.append($0) }
+        view.frame = CGRect(origin: .zero, size: viewportSize)
+        view.cellSize = cell
+        view.setGrid(columns: expectedGrid.columns, rows: expectedGrid.rows)
+        view.layoutIfNeeded()
+        defer { view.stopScrolling() }
+
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(reportedGrids.last == expectedGrid)
+
+        // Fitted grid keeps >= contentInsets on all four sides and centers leftover horizontal slack.
+        let fittedFrame = renderer.frame
+        #expect(fittedFrame.minX >= GhosttyViewport.contentInsets.left)
+        #expect(viewportSize.width - fittedFrame.maxX >= GhosttyViewport.contentInsets.right - 0.5)
+        #expect(abs(fittedFrame.minX - (viewportSize.width - fittedFrame.maxX)) <= 1.0)
+        #expect(fittedFrame.minY >= GhosttyViewport.contentInsets.top - 0.5)
+        #expect(abs((viewportSize.height - fittedFrame.maxY) - GhosttyViewport.contentInsets.bottom) < 0.01)
+
+        // Wider passive desktop grid stays anchored at the leading inset rather than shifting negative.
+        view.setGrid(columns: 120, rows: 40)
+        view.layoutIfNeeded()
+        #expect(renderer.frame.minX == GhosttyViewport.contentInsets.left)
+        #expect(abs((viewportSize.height - renderer.frame.maxY) - GhosttyViewport.contentInsets.bottom) < 0.01)
+
+        // GhosttyGridProbe computes the exact same inset grid as GhosttyViewport.
+        let probe = GhosttyGridProbe.Coordinator()
+        probe.size = viewportSize
+        probe.cellSize = CGSize(width: cell.width * 2, height: cell.height * 2)
+        var probeGrids: [TerminalGrid] = []
+        probe.onGrid = { probeGrids.append($0) }
+        probe.publish(scale: 2)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(probeGrids.last == expectedGrid)
+    }
+
     private func service(columns: Int = 40, rows: Int = 10, id: String = "s", connection: MockConnection? = nil) async -> TerminalSession {
         let service = TerminalSession(id: id, connection: connection ?? MockConnection(scripted: true))
         service.connectionChanged(.connected); service.attach(columns: columns, rows: rows)
