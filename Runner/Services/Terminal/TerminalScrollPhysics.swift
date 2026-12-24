@@ -10,7 +10,8 @@ struct TerminalScrollDocument {
     var contentHeight: CGFloat { viewportHeight + CGFloat(maxRow) * rowHeight }
     func offset(for row: UInt64) -> CGFloat { CGFloat(min(row, maxRow)) * rowHeight }
     func row(at offset: CGFloat) -> UInt64 {
-        min(maxRow, UInt64(max(0, floor(offset / rowHeight))))
+        guard rowHeight > 0, rowHeight.isFinite else { return 0 }
+        return min(maxRow, UInt64(max(0, floor(offset / rowHeight))))
     }
 }
 
