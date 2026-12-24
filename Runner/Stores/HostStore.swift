@@ -93,7 +93,24 @@ final class HostStore {
     private(set) var shellErrors: [String: String] = [:]
     private(set) var actingOnMission: Set<String> = []
     private(set) var missionErrors: [String: String] = [:]
-    private(set) var sidebarError: String?
+    private enum SidebarError: Equatable {
+        case raw(String)
+        case deleteRefreshFailed(failureMessage: String, refreshMessage: String)
+        case refreshCountsFailed(refreshMessage: String)
+
+        var localizedMessage: String {
+            switch self {
+            case .raw(let message):
+                message
+            case .deleteRefreshFailed(let failureMessage, let refreshMessage):
+                AppLocale.string("\(failureMessage) Couldn’t refresh project counts: \(refreshMessage)")
+            case .refreshCountsFailed(let refreshMessage):
+                AppLocale.string("Couldn’t refresh project counts: \(refreshMessage)")
+            }
+        }
+    }
+    private var sidebarErrorState: SidebarError?
+    var sidebarError: String? { sidebarErrorState?.localizedMessage }
     private var failedMove: (target: String, message: String)?
     func moveError(for target: String) -> String? { failedMove?.target == target ? failedMove?.message : nil }
     func tabError(for target: String) -> String? {
@@ -400,7 +417,7 @@ final class HostStore {
         terminals = [:]; permanentlyClosedTerminals = []; pendingDeletedProjectShells = [:]; locallyRead = []; viewedSessions = [:]; sessionStatusEpochs = [:]; ackedViewedEpochs = [:]; resumingChats = []; archivingChats = []; archivingMissions = []
         cancelRecovery()
         cancelOverviewRetry()
-        pendingChatPlacements = [:]; pendingTabCleanups = [:]; failedMove = nil; sidebarError = nil
+        pendingChatPlacements = [:]; pendingTabCleanups = [:]; failedMove = nil; sidebarErrorState = nil
         chatErrors = [:]; shellErrors = [:]; missionErrors = [:]; error = nil; lastFeatures = []
         projectPaths = [:]; catalog = nil; isLoadingCatalog = false; catalogError = nil
         catalogFetchTask?.task.cancel(); catalogFetchTask = nil
@@ -412,7 +429,7 @@ final class HostStore {
             || !feedEntryIDs.isEmpty || !feedProjections.isEmpty || !following.isEmpty || !terminals.isEmpty
             || !locallyRead.isEmpty || !viewedSessions.isEmpty || !sessionStatusEpochs.isEmpty || !ackedViewedEpochs.isEmpty || !startingTransitions.isEmpty || !pendingStartingMissions.isEmpty
             || catalog != nil || !projectPaths.isEmpty || !lastFeatures.isEmpty
-            || error != nil || sidebarError != nil || failedMove != nil
+            || error != nil || sidebarErrorState != nil || failedMove != nil
             || !chatErrors.isEmpty || !shellErrors.isEmpty || !missionErrors.isEmpty
             || !pendingChatPlacements.isEmpty || !pendingTabCleanups.isEmpty
             || !folderAliases.isEmpty || homeFolder != nil
@@ -994,6 +1011,7 @@ final class HostStore {
     }
     private func feedProjectionKey(for mission: String) -> FeedProjectionKey {
         let overviewMission = _overview?.missions.first { $0.id == mission }
+        let locale = AppLocale.current
         return FeedProjectionKey(
             entriesVersion: feedVersions[mission] ?? 0,
             feedGoal: _feedGoals[mission],
@@ -1001,11 +1019,11 @@ final class HostStore {
             supportsQuestionLifecycle: supportsQuestionLifecycle,
             overviewAsks: overviewMission?.asks ?? [],
             rememberedAskers: _questionAskers[mission] ?? [:],
-            localeID: AppLocale.current.identifier,
+            localeID: "\(locale.identifier)|\(locale.hourCycle)",
             timeZoneID: AppLocale.currentTimeZone.identifier
         )
     }
-    private func refreshAllCachedFeedProjections() {
+    func refreshAllCachedFeedProjections() {
         for mission in feedProjections.keys {
             refreshFeedProjectionIfCached(mission)
         }
@@ -2008,7 +2026,7 @@ final class HostStore {
         guard canDeleteProject, actingOnSidebar.insert(id).inserted else { return .ignored }
         let trackedShells = projectShellIDs(for: id)
         defer { actingOnSidebar.remove(id) }
-        sidebarError = nil; failedMove = nil
+        sidebarErrorState = nil; failedMove = nil
         let token = epoch, generation = connectionGeneration
         do {
             let result = try await connection.request {
@@ -2043,20 +2061,20 @@ final class HostStore {
                 } catch {
                     guard token == epoch, generation == connectionGeneration, state == .connected else { return .ignored }
                     let refreshMessage = (error as? ServiceFailure)?.message ?? error.localizedDescription
-                    let combined = AppLocale.string("\(failure.message) Couldn’t refresh project counts: \(refreshMessage)")
-                    sidebarError = combined
-                    return .refreshFailed(combined)
+                    let state = SidebarError.deleteRefreshFailed(failureMessage: failure.message, refreshMessage: refreshMessage)
+                    sidebarErrorState = state
+                    return .refreshFailed(state.localizedMessage)
                 }
             }
             let message = (error as? ServiceFailure)?.message ?? error.localizedDescription
-            sidebarError = message
+            sidebarErrorState = .raw(message)
             return .failed(message)
         }
     }
     func refreshOverviewAfterDeleteFailure() async -> Bool {
         guard state == .connected else { return false }
         let token = epoch, generation = connectionGeneration
-        sidebarError = nil; failedMove = nil
+        sidebarErrorState = nil; failedMove = nil
         do {
             let value = try await connection.request { .overview(.init(id: $0)) }.decode(Companion.Overview.self)
             guard token == epoch, generation == connectionGeneration, state == .connected else { return false }
@@ -2066,7 +2084,7 @@ final class HostStore {
         } catch {
             guard token == epoch, generation == connectionGeneration, state == .connected else { return false }
             let refreshMessage = (error as? ServiceFailure)?.message ?? error.localizedDescription
-            sidebarError = AppLocale.string("Couldn’t refresh project counts: \(refreshMessage)")
+            sidebarErrorState = .refreshCountsFailed(refreshMessage: refreshMessage)
             return false
         }
     }
@@ -2217,7 +2235,7 @@ final class HostStore {
         guard state == .connected, canAddPane(to: targetTab), existingPaneCandidates(for: targetTab).contains(session),
               let locks = lockSidebarTargets(targetTab.id, session, paneTab(session)?.id) else { return false }
         defer { unlockSidebarTargets(locks) }
-        sidebarError = nil; failedMove = nil
+        sidebarErrorState = nil; failedMove = nil
         let token = epoch, generation = connectionGeneration
         let placement = SessionPlacement(session: session, tab: targetTab, beside: beside)
         do {
@@ -2226,7 +2244,7 @@ final class HostStore {
         } catch {
             guard token == epoch, generation == connectionGeneration, state == .connected else { return false }
             let message = (error as? ServiceFailure)?.message ?? error.localizedDescription
-            sidebarError = message; failedMove = (targetTab.id, message)
+            sidebarErrorState = .raw(message); failedMove = (targetTab.id, message)
             return false
         }
     }
@@ -2236,7 +2254,7 @@ final class HostStore {
               let pruned = sourceTab.panes.pruningEmptySlots(andRemoving: session),
               let locks = lockSidebarTargets(sourceTab.id, session) else { return false }
         defer { unlockSidebarTargets(locks) }
-        sidebarError = nil; failedMove = nil
+        sidebarErrorState = nil; failedMove = nil
         let token = epoch, generation = connectionGeneration
         let newTabID = SessionPlacement.newID(), newPaneID = SessionPlacement.newID()
         do {
@@ -2246,7 +2264,7 @@ final class HostStore {
         } catch {
             guard token == epoch, generation == connectionGeneration, state == .connected else { return false }
             let message = (error as? ServiceFailure)?.message ?? error.localizedDescription
-            sidebarError = message; failedMove = (sourceTab.id, message)
+            sidebarErrorState = .raw(message); failedMove = (sourceTab.id, message)
             return false
         }
         let cleanup = PendingTabCleanup(tabID: sourceTab.id, project: sourceTab.project, name: sourceTab.name, panes: pruned, removedSession: session)
@@ -2263,7 +2281,7 @@ final class HostStore {
               let cleanup = pendingTabCleanups[id],
               actingOnSidebar.insert(id).inserted else { return false }
         defer { actingOnSidebar.remove(id) }
-        sidebarError = nil
+        sidebarErrorState = nil
         if failedMove?.target == id { failedMove = nil }
         let token = epoch, generation = connectionGeneration
         if let overview {
@@ -2297,7 +2315,7 @@ final class HostStore {
             guard token == epoch else { return false }
             let message = (error as? ServiceFailure)?.message ?? error.localizedDescription
             failedMove = (cleanup.tabID, message)
-            if state == .connected && generation == connectionGeneration { sidebarError = message }
+            if state == .connected && generation == connectionGeneration { sidebarErrorState = .raw(message) }
             return false
         }
     }
@@ -2360,7 +2378,7 @@ final class HostStore {
         guard state == .connected, features.contains(action.rawValue),
               let tab = overview?.tabs.first(where: { $0.id == id }), actingOnSidebar.insert(id).inserted else { return }
         defer { actingOnSidebar.remove(id) }
-        sidebarError = nil; failedMove = nil
+        sidebarErrorState = nil; failedMove = nil
         let token = epoch, generation = connectionGeneration, target = Companion.ActionTarget(kind: .tab, id: id)
         do {
             _ = try await connection.request { requestID in
@@ -2371,19 +2389,19 @@ final class HostStore {
             }
         } catch {
             guard token == epoch, generation == connectionGeneration, state == .connected else { return }
-            sidebarError = (error as? ServiceFailure)?.message ?? error.localizedDescription
+            sidebarErrorState = .raw((error as? ServiceFailure)?.message ?? error.localizedDescription)
         }
     }
     func move(_ target: Companion.ActionTarget, project: String?) async {
         guard state == .connected, features.contains("move"), actingOnSidebar.insert(target.id).inserted else { return }
         defer { actingOnSidebar.remove(target.id) }
-        sidebarError = nil; failedMove = nil
+        sidebarErrorState = nil; failedMove = nil
         let order = moveOrder(for: target, project: project), token = epoch, generation = connectionGeneration
         do { _ = try await connection.request { .move(.init(id: $0, target: target, project: project, order: order)) } }
         catch {
             guard token == epoch, generation == connectionGeneration, state == .connected else { return }
             let message = (error as? ServiceFailure)?.message ?? error.localizedDescription
-            sidebarError = message; failedMove = (target.id, message)
+            sidebarErrorState = .raw(message); failedMove = (target.id, message)
         }
     }
     func probe() async {

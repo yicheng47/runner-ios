@@ -49,7 +49,8 @@ extension KeychainStore {
         now: Date = Date(),
         connection: (Computer) -> MockConnection = { MockConnection(overview: $0.overview, feeds: $0.feeds, features: $0.features) },
         pathUpdates: (@Sendable () -> AsyncStream<NetworkPathSnapshot>)? = nil,
-        directRouteProbe: @escaping @Sendable (DirectEndpoint, RouteKind, PairedComputer?) async -> DirectProbeResult = stubDirectProbe
+        directRouteProbe: @escaping @Sendable (DirectEndpoint, RouteKind, PairedComputer?) async -> DirectProbeResult = stubDirectProbe,
+        syncsAppLocale: Bool = false
     ) throws {
         let name = "mock-\(UUID().uuidString.lowercased())", keychain = KeychainStore(service: name)
         var directory: [AccountComputer] = []
@@ -74,7 +75,7 @@ extension KeychainStore {
         MockDirectory.serve(directory, at: name)
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [MockDirectory.self]
         hosts = Hosts(defaults: defaults ?? UserDefaults(suiteName: name)!, service: AccountService(origin: URL(string: "https://\(name).test")!, session: URLSession(configuration: config)),
-                      keychain: keychain, connectionFactory: { info, _ in table[info.id]! }, pathUpdates: pathUpdates, directRouteProbe: directRouteProbe)
+                      keychain: keychain, connectionFactory: { info, _ in table[info.id]! }, pathUpdates: pathUpdates, directRouteProbe: directRouteProbe, syncsAppLocale: syncsAppLocale)
         self.computers = computers; self.keychain = keychain; domain = name; self.directory = directory; connections = table
     }
     func connection(_ id: HostID) -> MockConnection { connections[id.rawValue]! }
@@ -210,7 +211,8 @@ extension Hosts {
         connectionFactory: ((AccountComputer, String) -> any CompanionConnection)? = nil,
         idleTimerHandler: (@MainActor (Bool) -> Void)? = nil,
         pathUpdates: (@Sendable () -> AsyncStream<NetworkPathSnapshot>)? = nil,
-        directRouteProbe: (@Sendable (DirectEndpoint, RouteKind, PairedComputer?) async -> DirectProbeResult)? = stubDirectProbe
+        directRouteProbe: (@Sendable (DirectEndpoint, RouteKind, PairedComputer?) async -> DirectProbeResult)? = stubDirectProbe,
+        syncsAppLocale: Bool = false
     ) {
         self.init(
             defaults: defaults,
@@ -222,7 +224,8 @@ extension Hosts {
             connectionFactory: connectionFactory,
             idleTimerHandler: idleTimerHandler,
             pathUpdates: pathUpdates,
-            directRouteProbe: directRouteProbe
+            directRouteProbe: directRouteProbe,
+            syncsAppLocale: syncsAppLocale
         )
     }
 

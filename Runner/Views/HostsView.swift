@@ -302,6 +302,7 @@ private struct PairedComputerRow: View {
 struct HostDetailView: View {
     @Environment(Hosts.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .title) private var hostTileSize: CGFloat = 56
@@ -377,7 +378,10 @@ struct HostDetailView: View {
                     Panel(cornerRadius: 14) {
                         SettingsDetailRow(
                             title: AppLocale.string(LocalizedStringResource("host.detail.paired_at", defaultValue: "Paired", comment: "Row label for the date this computer was paired")),
-                            value: (hostStore.pairing?.pairedAt ?? store.localPairedAt(id) ?? Date(timeIntervalSince1970: 1792962000)).formatted(date: .abbreviated, time: .omitted)
+                            value: AppLocale.abbreviatedDate(
+                                hostStore.pairing?.pairedAt ?? store.localPairedAt(id) ?? Date(timeIntervalSince1970: 1792962000),
+                                locale: AppLocale.override ?? AppLocale.activeLocale ?? locale
+                            )
                         )
                         SettingsSeparator()
                         Group {

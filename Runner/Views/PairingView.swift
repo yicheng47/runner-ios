@@ -1814,7 +1814,6 @@ struct NonEchoingPairingLinkField: UIViewRepresentable {
         field.borderStyle = .none
         field.backgroundColor = .clear
         field.adjustsFontForContentSizeCategory = true
-        field.accessibilityLabel = AppLocale.string("Pairing link")
         field.accessibilityIdentifier = "pairing.linkField"
         field.setContentHuggingPriority(.required, for: .vertical)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -1828,6 +1827,7 @@ struct NonEchoingPairingLinkField: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: NonEchoingLinkTextField, context: Context) {
+        let _ = context.environment.locale
         context.coordinator.parent = self
         applyStyling(to: uiView)
         if context.coordinator.lastClearToken != clearToken {
@@ -1863,6 +1863,7 @@ struct NonEchoingPairingLinkField: UIViewRepresentable {
         field.font = font
         field.textColor = textColor
         field.tintColor = tintColor
+        field.accessibilityLabel = AppLocale.string("Pairing link")
         field.attributedPlaceholder = NSAttributedString(
             string: placeholder,
             attributes: [.foregroundColor: placeholderColor, .font: font]

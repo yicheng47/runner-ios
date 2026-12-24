@@ -157,6 +157,7 @@ struct GhosttyTerminalView: UIViewRepresentable {
         return view
     }
     func updateUIView(_ view: GhosttyViewport, context: Context) {
+        let _ = context.environment.locale
         context.coordinator.openURL = openURL
         context.coordinator.onBeforePaste = onBeforePaste
         context.coordinator.update(style: style, theme: theme, visible: isVisible, onGrid: onGrid)
@@ -1028,8 +1029,11 @@ final class DisplayTerminalView: UITerminalView, UIScrollViewDelegate {
         pan.isEnabled = false
         addGestureRecognizer(pan)
         isAccessibilityElement = true
-        accessibilityLabel = AppLocale.string("Terminal, scroll to explore output")
         accessibilityIdentifier = "terminal.renderer"
+    }
+    override var accessibilityLabel: String? {
+        get { super.accessibilityLabel ?? AppLocale.string("Terminal, scroll to explore output") }
+        set { super.accessibilityLabel = newValue }
     }
     private func configureSelectionRecognizers() {
         for recognizer in gestureRecognizers ?? [] where recognizer !== scrollDriver.panGestureRecognizer {

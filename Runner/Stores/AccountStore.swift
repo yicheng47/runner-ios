@@ -6,14 +6,17 @@ import UIKit
 @MainActor @Observable
 final class AccountStore: NSObject, ASWebAuthenticationPresentationContextProviding {
     private(set) var credential: String? {
-        didSet { signOutMessage = nil }
+        didSet { signOutFailed = false }
     }
     private(set) var account: Account?
     private(set) var identity: DeviceIdentity?
     private(set) var enrollment: Enrollment?
     private(set) var deadline: Date?
     private(set) var message: String?
-    private(set) var signOutMessage: String?
+    private var signOutFailed = false
+    var signOutMessage: String? {
+        signOutFailed ? AppLocale.string("Couldn’t remove the device credential. Try signing out again.") : nil
+    }
     private(set) var starting = false
     private(set) var signInEpoch: UInt64 = 0
     var showingSignIn = false
@@ -126,7 +129,7 @@ final class AccountStore: NSObject, ASWebAuthenticationPresentationContextProvid
                 try keychain.deleteDeviceCredential()
             } catch {
                 if let previousQueue { try? keychain.savePendingSignOuts(previousQueue) }
-                signOutMessage = AppLocale.string("Couldn’t remove the device credential. Try signing out again.")
+                signOutFailed = true
                 return .failed
             }
         }

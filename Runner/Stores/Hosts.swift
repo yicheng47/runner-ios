@@ -310,10 +310,40 @@ final class Hosts {
             applyTheme()
         }
     }
+    var language: AppLanguage {
+        didSet {
+            guard language != oldValue else { return }
+            defaults.set(language.rawValue, forKey: Self.appLanguageKey)
+            applyLanguage()
+        }
+    }
+    var effectiveLocale: Locale { language.effectiveLocale }
     var systemScheme: ColorScheme {
         didSet { applyTheme() }
     }
     var effectiveTheme: TerminalThemeID { appearance.theme(for: systemScheme) }
+
+    func resolvedSystemLanguage(
+        environmentLocale: Locale? = nil,
+        preferredLocalizations: [String] = Bundle.main.preferredLocalizations
+    ) -> String {
+        AppLocale.systemLanguageDisplayName(
+            environmentLocale: language == .system ? environmentLocale : nil,
+            preferredLocalizations: preferredLocalizations
+        )
+    }
+
+    func languageRowDetail(
+        environmentLocale: Locale? = nil,
+        preferredLocalizations: [String] = Bundle.main.preferredLocalizations
+    ) -> String {
+        language.settingsRowDetail(
+            resolvedSystemLanguage: resolvedSystemLanguage(
+                environmentLocale: environmentLocale,
+                preferredLocalizations: preferredLocalizations
+            )
+        )
+    }
 
     private var terminalPreferences: TerminalPreferences
     var preferences: TerminalPreferences {
@@ -336,6 +366,15 @@ final class Hosts {
         }
     }
 
+    private func applyLanguage() {
+        if syncsAppLocale {
+            AppLocale.setActiveLocale(language.explicitLocale)
+        }
+        for host in computers {
+            host.refreshAllCachedFeedProjections()
+        }
+    }
+
     var pairingPresentation: PairingPresentation?
     private(set) var pairingAttempt: PairingAttemptState = .idle
     private var pendingPairingAfterSignIn: (link: PairingLink, baselineEpoch: UInt64)?
@@ -355,6 +394,7 @@ final class Hosts {
     @ObservationIgnored private var pendingStops: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored let keepAwake: KeepAwakeController
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let syncsAppLocale: Bool
     @ObservationIgnored private let localDirectoryStore: LocalComputerStore
     @ObservationIgnored private let customConnectionFactory: ((AccountComputer, String) -> any CompanionConnection)?
     @ObservationIgnored private let routeFactory: (@Sendable (DialTarget) -> any ChannelRoute)?
@@ -388,11 +428,16 @@ final class Hosts {
     @ObservationIgnored private var lastPath: NetworkPathSnapshot?
     private static let preferencesKey = "terminalPreferences.v1"
     private static let appearancePreferencesKey = "appearancePreferences.v1"
+    private static let appLanguageKey = "appLanguage.v1"
     private static let sidebarViewKey = "sidebarView.v1"
     private static let openKey = "sessionsOpen.v1"
     private static let skippedFirstLaunchKey = "hasSkippedFirstLaunch.v1"
 
-    convenience init(systemScheme: ColorScheme = .light, service: AccountService = AccountService()) {
+    convenience init(
+        systemScheme: ColorScheme = .light,
+        service: AccountService = AccountService(),
+        syncsAppLocale: Bool = true
+    ) {
         self.init(
             defaults: .standard,
             systemScheme: systemScheme,
@@ -402,7 +447,8 @@ final class Hosts {
             localDirectoryStore: .file(at: LocalComputerStore.defaultURL()),
             connectionFactory: nil,
             idleTimerHandler: nil,
-            pathUpdates: nil
+            pathUpdates: nil,
+            syncsAppLocale: syncsAppLocale
         )
     }
 
@@ -419,9 +465,13 @@ final class Hosts {
         routeFactory: (@Sendable (DialTarget) -> any ChannelRoute)? = nil,
         directProbe: (@Sendable (DirectEndpoint, PairedComputer?) async -> DirectProbeResult)? = nil,
         directRouteProbe: (@Sendable (DirectEndpoint, RouteKind, PairedComputer?) async -> DirectProbeResult)? = nil,
-        relayProbe: (@Sendable (URL, String, String, PairedComputer?) async -> DirectProbeResult)? = nil
+        relayProbe: (@Sendable (URL, String, String, PairedComputer?) async -> DirectProbeResult)? = nil,
+        syncsAppLocale: Bool? = nil
     ) {
         self.defaults = defaults
+        let resolvedSyncsAppLocale = syncsAppLocale ?? (defaults === UserDefaults.standard)
+        self.syncsAppLocale = resolvedSyncsAppLocale
+        self.language = defaults.string(forKey: Self.appLanguageKey).flatMap(AppLanguage.init(rawValue:)) ?? .system
         self.localDirectoryStore = localDirectoryStore
         let loadedDirectory: LocalComputerDirectory
         do {
@@ -508,6 +558,9 @@ final class Hosts {
         self.terminalPreferences = preferences
         self.keepAwake = KeepAwakeController(enabled: preferences.keepAwake, apply: idleTimerHandler)
         Palette.apply(preferences.theme)
+        if resolvedSyncsAppLocale {
+            AppLocale.setActiveLocale(language.explicitLocale)
+        }
         if needsSave { saveAppearance() }
         seedLocalComputersIfNeeded()
     }
