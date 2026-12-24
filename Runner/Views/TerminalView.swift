@@ -448,6 +448,9 @@ struct TerminalGrid: Equatable {
     let rows: Int
     init(columns: Int, rows: Int) { self.columns = columns; self.rows = rows }
     init(size: CGSize, cellSize: CGSize) {
+        guard cellSize.width > 0, cellSize.height > 0, cellSize.width.isFinite, cellSize.height.isFinite else {
+            columns = 20; rows = 8; return
+        }
         columns = min(512, max(20, Int(size.width / cellSize.width)))
         rows = min(256, max(8, Int(size.height / cellSize.height)))
     }

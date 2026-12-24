@@ -264,7 +264,7 @@ struct GhosttyTerminalView: UIViewRepresentable {
                 self?.wheelRemainder = 0
             }
             renderer.delegate = self
-            renderer.configuration = .init(backend: .inMemory(session), fontSize: Float(style.fontSize))
+            renderer.configuration = .init(backend: .inMemory(session), fontSize: Float(style.fontSize), scrollBehavior: .rowAtATime)
             renderer.controller = state.controller
             appliedMetricsStyle = style
             lastCanPaste = service.canInput
@@ -405,7 +405,7 @@ struct GhosttyTerminalView: UIViewRepresentable {
                 session = nextSession
                 // Replace the in-memory backend on every style rebuild so identical pixel metrics still dispatch a fresh resize/replay.
                 rebuildingStyle = true
-                view.renderer.configuration = .init(backend: .inMemory(nextSession), fontSize: Float(style.fontSize))
+                view.renderer.configuration = .init(backend: .inMemory(nextSession), fontSize: Float(style.fontSize), scrollBehavior: .rowAtATime)
                 rebuildingStyle = false
             }
             updateRendererLiveness()
@@ -446,6 +446,7 @@ struct GhosttyTerminalView: UIViewRepresentable {
         func terminalDidResize(_ size: TerminalGridMetrics) {
             guard let view = viewport else { return }
             let scale = view.renderer.contentScaleFactor
+            guard size.cellWidthPixels > 0, size.cellHeightPixels > 0, scale > 0, scale.isFinite else { return }
             view.cellSize = CGSize(width: CGFloat(size.cellWidthPixels) / scale, height: CGFloat(size.cellHeightPixels) / scale)
             view.setGrid(columns: service.columns, rows: service.rows)
         }
@@ -507,8 +508,13 @@ struct GhosttyTerminalView: UIViewRepresentable {
             if !translated.isEmpty { session.receive(Data(translated)) }
         }
         private func cell(at point: CGPoint) -> (column: Int, row: Int, x: Int, y: Int)? {
-            guard let view = viewport, let cell = view.cellSize else { return nil }
+            guard let view = viewport,
+                  let cell = view.cellSize,
+                  cell.width > 0, cell.height > 0,
+                  cell.width.isFinite, cell.height.isFinite
+            else { return nil }
             let scale = view.renderer.contentScaleFactor
+            guard scale > 0, scale.isFinite else { return nil }
             return (min(service.columns - 1, max(0, Int(point.x / cell.width))), min(service.rows - 1, max(0, Int(point.y / cell.height))),
                     min(Int(view.renderer.bounds.width * scale) - 1, max(0, Int(point.x * scale))),
                     min(Int(view.renderer.bounds.height * scale) - 1, max(0, Int(point.y * scale))))
@@ -551,6 +557,7 @@ struct GhosttyTerminalView: UIViewRepresentable {
             defer {
                 surface.sendMousePos(x: -1, y: -1, modifiers: [])
                 state.controller.tick()
+                hoveredLinkURL = nil
             }
             for modifiers in Self.linkProbeModifiers {
                 hoveredLinkURL = nil
@@ -720,7 +727,12 @@ final class GhosttyViewport: UIView, UIScrollViewDelegate, UIGestureRecognizerDe
     }
     required init?(coder: NSCoder) { nil }
     private var geometry: TerminalScrollDocument {
-        TerminalScrollDocument(scrollbar: scrollbar, rowHeight: cellSize?.height ?? 16, viewportHeight: bounds.height)
+        let height = cellSize?.height ?? 16
+        return TerminalScrollDocument(
+            scrollbar: scrollbar,
+            rowHeight: height > 0 && height.isFinite ? height : 16,
+            viewportHeight: bounds.height
+        )
     }
     func resetDocument() {
         stopScrolling()
@@ -781,7 +793,7 @@ final class GhosttyViewport: UIView, UIScrollViewDelegate, UIGestureRecognizerDe
         positionRenderer()
     }
     private func positionRenderer() {
-        let cell = cellSize ?? CGSize(width: 8, height: 16)
+        let cell = cellSize.flatMap { $0.width > 0 && $0.height > 0 && $0.width.isFinite && $0.height.isFinite ? $0 : nil } ?? CGSize(width: 8, height: 16)
         let scale = max(1, renderer.contentScaleFactor)
         // A fraction of a pixel avoids flooring a repeating point fraction one pixel short.
         let size = CGSize(width: (CGFloat(columns) * cell.width * scale + 0.25) / scale,
@@ -936,6 +948,10 @@ final class DisplayTerminalView: UITerminalView, UIScrollViewDelegate {
     private(set) var scrollFrame: CADisplayLink?
     override var canBecomeFirstResponder: Bool { false }
     override func toggleSoftwareKeyboard() {}
+    override func setSurfaceVisible(_ visible: Bool) {
+        super.setSurfaceVisible(visible)
+        configureSelectionRecognizers()
+    }
     override var usesInlineTextSelection: Bool {
         didSet {
             if !usesInlineTextSelection {
@@ -1156,14 +1172,18 @@ final class DisplayTerminalView: UITerminalView, UIScrollViewDelegate {
         )
     }
     @objc private func handleSelectionLongPress(_ gesture: UILongPressGestureRecognizer) {
-        guard gesture.state == .began else { return }
         let point = gesture.location(in: self)
-        guard hasVisibleText(at: point) else { return }
-        isBlankMenuPresented = false
-        selectedTextSnapshot = nil
-        super.select(nil)
-        if hasTouchSelection, selectedTextSnapshot == nil {
-            captureSelectionMenuSnapshot(at: point)
+        switch gesture.state {
+        case .began:
+            guard hasVisibleText(at: point) else { return }
+            isBlankMenuPresented = false
+            selectedTextSnapshot = nil
+        case .ended, .cancelled, .failed:
+            if hasTouchSelection, selectedTextSnapshot == nil {
+                captureSelectionMenuSnapshot(at: point)
+            }
+        default:
+            break
         }
     }
     private func recordBuiltMenu(_ items: [UIMenuElement]) {
@@ -1335,7 +1355,7 @@ final class DisplayTerminalView: UITerminalView, UIScrollViewDelegate {
         scrolling = true
     }
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard scrolling, programScrolling, !recentering else { return }
+        guard scrolling, programScrolling, !recentering, rowHeight > 0, rowHeight.isFinite else { return }
         let delta = lastOffsetY - scrollView.contentOffset.y
         lastOffsetY = scrollView.contentOffset.y
         let now = scrollTime()
@@ -1453,7 +1473,7 @@ struct GhosttyGridProbe: UIViewRepresentable {
         let view = context.coordinator.state.makePlatformView!() as! DisplayTerminalView
         view.delegate = context.coordinator
         context.coordinator.appliedStyle = style
-        view.configuration = .init(backend: .inMemory(context.coordinator.session), fontSize: Float(style.fontSize))
+        view.configuration = .init(backend: .inMemory(context.coordinator.session), fontSize: Float(style.fontSize), scrollBehavior: .rowAtATime)
         view.controller = context.coordinator.state.controller
         view.setSurfaceVisible(false)
         return view
@@ -1465,7 +1485,7 @@ struct GhosttyGridProbe: UIViewRepresentable {
             context.coordinator.appliedStyle = style
             context.coordinator.cellSize = nil
             if sizeChanged {
-                view.configuration = .init(backend: .inMemory(context.coordinator.session), fontSize: Float(style.fontSize))
+                view.configuration = .init(backend: .inMemory(context.coordinator.session), fontSize: Float(style.fontSize), scrollBehavior: .rowAtATime)
             } else {
                 view.controller = nil
                 view.controller = context.coordinator.state.controller
@@ -1485,11 +1505,12 @@ struct GhosttyGridProbe: UIViewRepresentable {
         var onGrid: ((TerminalGrid) -> Void)?
         private var lastGrid: TerminalGrid?
         func terminalDidResize(_ metrics: TerminalGridMetrics) {
+            guard metrics.cellWidthPixels > 0, metrics.cellHeightPixels > 0 else { return }
             cellSize = CGSize(width: CGFloat(metrics.cellWidthPixels), height: CGFloat(metrics.cellHeightPixels))
             publish(scale: UIScreen.main.nativeScale)
         }
         func publish(scale: CGFloat) {
-            guard let cellSize, cellSize.width > 0, cellSize.height > 0 else { return }
+            guard scale > 0, scale.isFinite, let cellSize, cellSize.width > 0, cellSize.height > 0 else { return }
             let cell = CGSize(width: cellSize.width / scale, height: cellSize.height / scale)
             let grid = TerminalGrid(size: size, cellSize: cell)
             guard grid != lastGrid else { return }

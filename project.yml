@@ -12,7 +12,7 @@ options:
 packages:
   Ghostty:
     url: https://github.com/Lakr233/libghostty-spm
-    exactVersion: 2.2.2026102101
+    exactVersion: 2.2.2026122401
   Sodium:
     url: https://github.com/jedisct1/swift-sodium
     revision: cfd195c76882aa9b997560ca7cb95d72fbf5db00

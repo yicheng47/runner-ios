@@ -17,6 +17,10 @@ import UIKit
         let enabledRecognizers = view.gestureRecognizers?.filter(\.isEnabled) ?? []
         #expect(enabledRecognizers.count == 1)
         #expect(enabledRecognizers.first === view.selectionLongPressRecognizer)
+        view.setSurfaceVisible(true)
+        let enabledAfterVisible = view.gestureRecognizers?.filter(\.isEnabled) ?? []
+        #expect(enabledAfterVisible.count == 1)
+        #expect(enabledAfterVisible.first === view.selectionLongPressRecognizer)
         #expect(view.interactions.allSatisfy { $0 is UIEditMenuInteraction })
         let pan = view.scrollDriver.panGestureRecognizer
         #expect(pan.allowedScrollTypesMask.contains([.continuous, .discrete]))
@@ -830,6 +834,7 @@ import UIKit
         defer { rig.close() }
         try snapshot(service, text: (1...100).map { "history line \($0)\r\n" }.joined(), columns: 40, rows: 10)
         await rig.flush()
+        await rig.waitForScrollback()
         let bottom = rig.text
         let document = rig.viewport.documentView
         rig.viewport.scrollViewWillBeginDragging(document)
@@ -856,6 +861,7 @@ import UIKit
         defer { rig.close() }
         try snapshot(service, text: (1...100).map { "history line \($0)\r\n" }.joined(), columns: 40, rows: 10)
         await rig.flush()
+        await rig.waitForScrollback()
         let bottom = rig.text
         let document = rig.viewport.documentView
         rig.viewport.scrollViewWillBeginDragging(document)
@@ -1188,6 +1194,7 @@ import UIKit
         defer { rig.close() }
         try snapshot(service, text: (0..<60).map { "Line \($0)" }.joined(separator: "\r\n"))
         await rig.flush()
+        await rig.waitForScrollback()
         let bottom = rig.text
         #expect(bottom.contains("Line 59"))
         let document = rig.viewport.documentView
@@ -1485,6 +1492,7 @@ import UIKit
         ].joined(separator: "\r\n")
         try snapshot(service, text: historyLines.joined(separator: "\r\n") + "\r\n" + screen, columns: 48, rows: 6)
         await rig.flush()
+        await rig.waitForScrollback()
 
         let renderer = rig.viewport.renderer
         let cell = try #require(rig.viewport.cellSize)
@@ -1526,6 +1534,7 @@ import UIKit
         try snapshot(service, text: historyLines.joined(separator: "\r\n") + "\r\n" + screen, columns: 48, rows: 6)
         seq = 2
         await rig.flush()
+        await rig.waitForScrollback()
 
         // Invoke the menu's Select All action, verify it captures the retained buffer immediately
         // (without waiting on an async dismissal completion) and excludes all subsequent output.
@@ -1910,6 +1919,7 @@ import UIKit
         #expect(Array(opened.dropFirst(beforePlainCount)) == [URL(string: "https://github.com/example/demo_client/issues/71")!])
 
         // Scroll back to the very top of local history and tap both plain and OSC 8 links there.
+        await rig.waitForScrollback()
         let bottomText = rig.text
         let document = rig.viewport.documentView
         rig.viewport.scrollViewWillBeginDragging(document)
@@ -2641,6 +2651,260 @@ import UIKit
         #expect(line.contains("italic"))
     }
 
+    @Test func probingNonASCIIAndCJKHyperlinksNeverCrashesOpensOnlyWebURLsAndClearsHover() async throws {
+        var opened: [URL] = []
+        var hoverDuringOpen: [String?] = []
+        let connection = MockConnection(scripted: true)
+        let service = await service(columns: 60, rows: 10, connection: connection)
+        let rig = GhosttyTestRig(service: service)
+        defer { rig.close() }
+        rig.coordinator.openURL = { [weak coordinator = rig.coordinator] url in
+            hoverDuringOpen.append(coordinator?.hoveredLinkURL)
+            opened.append(url)
+        }
+
+        let utf8HTTPS = "https://example.com/文档/报告?q=中文"
+        let encodedHTTPS = "https://example.com/docs/%E6%8C%87%E5%8D%97?lang=zh"
+        let screen = [
+            "\u{1B}]8;;file:///tmp/中文目录/日志.txt\u{1B}\\查看日志\u{1B}]8;;\u{1B}\\ 文本",
+            "\u{1B}]8;;\(utf8HTTPS)\u{1B}\\中文文档\u{1B}]8;;\u{1B}\\ 结束",
+            "\u{1B}]8;;\(encodedHTTPS)\u{1B}\\打开指南\u{1B}]8;;\u{1B}\\ 结束",
+            "\u{1B}]8;;cci://workspace/中文/节点\u{1B}\\节点链接\u{1B}]8;;\u{1B}\\ 结束",
+            "\u{1B}]8;;cci:7://file:///tmp/工作区/报告.md:12:4\u{1B}\\报告.md\u{1B}]8;;\u{1B}\\",
+            "请查看 https://example.com/cjk-space/path 谢谢",
+            "查看(https://example.com/cjk-paren)继续",
+            "参考：https://example.com/cjk-adjacent这里",
+        ].joined(separator: "\r\n")
+        try snapshot(service, text: screen, columns: 60, rows: 10)
+        await rig.flush()
+
+        let cell = try #require(rig.viewport.cellSize)
+        func point(col: Int, row: Int) -> CGPoint {
+            CGPoint(x: (CGFloat(col) + 0.5) * cell.width, y: (CGFloat(row) + 0.5) * cell.height)
+        }
+
+        // Row 0: non-ASCII file:// OSC 8 must not crash, must not open, and must clear hover.
+        #expect(!rig.coordinator.click(at: point(col: 2, row: 0)))
+        #expect(opened.isEmpty)
+        #expect(rig.coordinator.hoveredLinkURL == nil)
+
+        // Row 1: raw UTF-8 CJK https:// OSC 8 must not crash, opens validated URL, and clears hover.
+        let expectedUTF8URL = try #require(GhosttyTerminalView.Coordinator.eligibleWebURL(from: utf8HTTPS))
+        #expect(rig.coordinator.click(at: point(col: 2, row: 1)))
+        #expect(rig.coordinator.hoveredLinkURL == nil)
+        #expect(opened == [expectedUTF8URL])
+        #expect(hoverDuringOpen == [nil])
+
+        // Row 2: percent-encoded https:// OSC 8 with CJK label opens cleanly and clears hover.
+        let beforeRow2 = opened.count
+        #expect(rig.coordinator.click(at: point(col: 2, row: 2)))
+        #expect(Array(opened.dropFirst(beforeRow2)) == [URL(string: encodedHTTPS)!])
+        #expect(rig.coordinator.hoveredLinkURL == nil)
+        #expect(hoverDuringOpen.last == .some(nil))
+
+        // Rows 3 & 4: non-ASCII cci:// and cci:7:// OSC 8 links must not crash, must not open, and clear hover.
+        let beforeCCI = opened.count
+        #expect(!rig.coordinator.click(at: point(col: 2, row: 3)))
+        #expect(rig.coordinator.hoveredLinkURL == nil)
+        #expect(!rig.coordinator.click(at: point(col: 2, row: 4)))
+        #expect(rig.coordinator.hoveredLinkURL == nil)
+        #expect(opened.count == beforeCCI)
+
+        // Rows 5, 6, 7: plain https:// URLs adjacent to CJK text must not crash, open validated web URLs, and clear hover.
+        let beforePlainSpace = opened.count
+        #expect(rig.coordinator.click(at: point(col: 12, row: 5)))
+        #expect(Array(opened.dropFirst(beforePlainSpace)) == [URL(string: "https://example.com/cjk-space/path")!])
+        #expect(rig.coordinator.hoveredLinkURL == nil)
+
+        let beforePlainParen = opened.count
+        #expect(rig.coordinator.click(at: point(col: 10, row: 6)))
+        #expect(Array(opened.dropFirst(beforePlainParen)) == [URL(string: "https://example.com/cjk-paren")!])
+        #expect(rig.coordinator.hoveredLinkURL == nil)
+
+        let beforePlainAdjacent = opened.count
+        #expect(rig.coordinator.click(at: point(col: 10, row: 7)))
+        #expect(rig.coordinator.hoveredLinkURL == nil)
+        let adjacentOpened = try #require(opened.dropFirst(beforePlainAdjacent).first)
+        #expect(adjacentOpened.scheme == "https")
+        #expect(adjacentOpened.host == "example.com")
+
+        // Direct open-URL delegate rejects non-ASCII file:// and cci:// while accepting validated https://.
+        let beforeDelegate = opened.count
+        rig.coordinator.terminalDidRequestOpenURL("file:///tmp/中文/日志.txt", kind: .osc8)
+        rig.coordinator.terminalDidRequestOpenURL("cci://workspace/中文/节点", kind: .osc8)
+        #expect(opened.count == beforeDelegate)
+        rig.coordinator.terminalDidRequestOpenURL("https://example.com/delegate-ok", kind: .osc8)
+        #expect(Array(opened.dropFirst(beforeDelegate)) == [URL(string: "https://example.com/delegate-ok")!])
+
+        await connection.expectInputs([], from: service)
+        #expect(service.rendererReplyCount == 0)
+    }
+
+    @Test func altScreenDenseHyperlinksGraphemesAndRGBSurviveDesktopPhoneResizesAndScrolling() async throws {
+        var opened: [URL] = []
+        let connection = MockConnection(scripted: true)
+        let service = await service(columns: 120, rows: 32, connection: connection)
+        let rig = GhosttyTestRig(service: service, openURL: { opened.append($0) })
+        defer { rig.close() }
+        #expect(rig.viewport.renderer.configuration.scrollBehavior == .rowAtATime)
+
+        func makeTUIFrame(step: Int, rows: Int) -> String {
+            var chunks = ["\u{1B}[?2026h\u{1B}[H\u{1B}[2J"]
+            for row in 0 ..< rows {
+                let r = (row * 17 + step * 31) % 256
+                let g = (row * 37 + step * 13) % 256
+                let b = (row * 53 + step * 7) % 256
+                let bgR = (255 - r) / 4
+                let bgG = (255 - g) / 4
+                let bgB = (255 - b) / 4
+                let webLink = "\u{1B}]8;id=w\(step)-\(row);https://example.com/step/\(step)/row/\(row)\u{1B}\\web\(row)\u{1B}]8;;\u{1B}\\"
+                let fileLink = "\u{1B}]8;id=f\(step)-\(row);file:///tmp/工作区/文件\(row).swift\u{1B}\\文件\(row)\u{1B}]8;;\u{1B}\\"
+                let cciLink = "\u{1B}]8;id=c\(step)-\(row);cci://node/步骤\(step)/行\(row)\u{1B}\\节\(row)\u{1B}]8;;\u{1B}\\"
+                let graphemes = "👩‍💻👨‍👩‍👧‍👦👍🏽🇯🇵 e\u{0301} a\u{0308}\u{0323} 中文状态"
+                chunks.append("\u{1B}[\(row + 1);1H\u{1B}[38;2;\(r);\(g);\(b);48;2;\(bgR);\(bgG);\(bgB)mR\(step)-\(row) \(webLink) \(fileLink) \(cciLink) \(graphemes)\u{1B}[0m")
+            }
+            chunks.append("\u{1B}[?2026l")
+            return chunks.joined()
+        }
+
+        let primaryHistory = (1 ... 40).map { "primary-history-\($0)" }.joined(separator: "\r\n")
+        try snapshot(
+            service,
+            text: primaryHistory + "\r\n\u{1B}[?1049h\u{1B}[?1002h\u{1B}[?1006h" + makeTUIFrame(step: 0, rows: 32),
+            columns: 120,
+            rows: 32
+        )
+        await rig.flush()
+        #expect(rig.coordinator.stream.inputModes.altScreen)
+        #expect(rig.coordinator.state.isMouseCaptured)
+
+        var seq: UInt64 = 2
+        let transitions: [(cols: Int, rows: Int, width: CGFloat, height: CGFloat)] = [
+            (48, 24, 390, 520),
+            (132, 38, 1080, 760),
+            (40, 18, 320, 380),
+            (96, 28, 820, 620),
+            (44, 22, 375, 480),
+        ]
+        var scrollTime: TimeInterval = 1.0
+        for (index, target) in transitions.enumerated() {
+            rig.viewport.frame.size = CGSize(width: target.width, height: target.height)
+            rig.viewport.setNeedsLayout()
+            rig.viewport.layoutIfNeeded()
+            service.receive(
+                .resized(.init(session: service.id, seq: seq, cols: UInt16(target.cols), rows: UInt16(target.rows), controller: .you)),
+                applied: AppliedMessage()
+            )
+            seq += 1
+            output(service, seq: seq, text: makeTUIFrame(step: index + 1, rows: target.rows))
+            seq += 1
+            await rig.flush()
+
+            rig.coordinator.scroll(lines: 3, at: CGPoint(x: 24, y: 24), time: scrollTime)
+            scrollTime += 0.5
+            rig.coordinator.scroll(lines: -2, at: CGPoint(x: 24, y: 24), time: scrollTime)
+            scrollTime += 0.5
+
+            let cell = try #require(rig.viewport.cellSize)
+            _ = rig.coordinator.click(at: CGPoint(x: cell.width * 7.5, y: cell.height * 0.5))
+            #expect(rig.coordinator.hoveredLinkURL == nil)
+        }
+
+        let finalText = rig.text
+        let lastStep = transitions.count
+        let lastRows = transitions.last!.rows
+        #expect(finalText.contains("R\(lastStep)-"))
+        #expect(finalText.contains("R\(lastStep)-\(lastRows - 1)"))
+        #expect(finalText.contains("中文状态"))
+        #expect(finalText.contains("👩‍💻"))
+
+        // Exit alt screen, verify primary history scrollback survives and can scroll without hang.
+        output(service, seq: seq, text: "\u{1B}[?1002l\u{1B}[?1049l\r\nback-to-primary")
+        await rig.flush()
+        await rig.waitForScrollback()
+        #expect(!rig.coordinator.stream.inputModes.altScreen)
+        #expect(rig.text.contains("back-to-primary"))
+
+        let bottomText = rig.text
+        let document = rig.viewport.documentView
+        rig.viewport.scrollViewWillBeginDragging(document)
+        document.contentOffset.y = 0
+        rig.viewport.scrollViewDidEndDragging(document, willDecelerate: false)
+        await rig.waitForTextChange(from: bottomText)
+        #expect(rig.text.contains("primary-history-1"))
+        #expect(service.rendererReplyCount == 0)
+    }
+
+    @Test func zeroCellResizeMetricsLeaveCellSizeSafeAndDoNotTrapOnTapOrScroll() async throws {
+        let connection = MockConnection(scripted: true)
+        let service = await service(columns: 40, rows: 10, connection: connection)
+
+        // 1. Before any valid resize, zero cell metrics leave cellSize nil and tap/scroll/layout do not trap.
+        let unattachedCoordinator = GhosttyTerminalView.Coordinator(service: service)
+        let unattachedViewport = unattachedCoordinator.makeViewport(fontSize: 12)
+        defer { unattachedCoordinator.close() }
+        for invalid in [
+            TerminalGridMetrics(columns: 40, rows: 10, widthPixels: 0, heightPixels: 0, cellWidthPixels: 0, cellHeightPixels: 0),
+            TerminalGridMetrics(columns: 40, rows: 10, widthPixels: 320, heightPixels: 240, cellWidthPixels: 0, cellHeightPixels: 24),
+            TerminalGridMetrics(columns: 40, rows: 10, widthPixels: 320, heightPixels: 240, cellWidthPixels: 16, cellHeightPixels: 0),
+        ] {
+            unattachedCoordinator.terminalDidResize(invalid)
+            #expect(unattachedViewport.cellSize == nil)
+        }
+        unattachedViewport.frame = CGRect(x: 0, y: 0, width: 320, height: 240)
+        unattachedViewport.layoutIfNeeded()
+        #expect(!unattachedCoordinator.click(at: CGPoint(x: 20, y: 20)))
+        unattachedCoordinator.scroll(lines: 2, at: CGPoint(x: 20, y: 20))
+
+        // 2. After a valid surface attaches under mouse capture, zero cell metrics preserve valid cellSize.
+        let rig = GhosttyTestRig(service: service)
+        defer { rig.close() }
+        try snapshot(service, text: "\u{1B}[?1000h\u{1B}[?1006hMouse ready", columns: 40, rows: 10)
+        await rig.flush()
+        let validCell = try #require(rig.viewport.cellSize)
+        #expect(validCell.width > 0 && validCell.height > 0)
+
+        for invalid in [
+            TerminalGridMetrics(columns: 40, rows: 10, widthPixels: 0, heightPixels: 0, cellWidthPixels: 0, cellHeightPixels: 0),
+            TerminalGridMetrics(columns: 40, rows: 10, widthPixels: 320, heightPixels: 240, cellWidthPixels: 0, cellHeightPixels: 24),
+            TerminalGridMetrics(columns: 40, rows: 10, widthPixels: 320, heightPixels: 240, cellWidthPixels: 16, cellHeightPixels: 0),
+        ] {
+            rig.coordinator.terminalDidResize(invalid)
+            #expect(rig.viewport.cellSize == validCell)
+        }
+        #expect(rig.coordinator.click(at: CGPoint(x: validCell.width * 1.5, y: validCell.height * 0.5)))
+        let expectedClick = ["\u{1B}[<0;2;1M\u{1B}[<0;2;1m"]
+        await connection.expectInputs(expectedClick, from: service)
+
+        // 3. Even if cellSize is externally zeroed, cell(at:) / scroll / layout guard positive dimensions without trapping.
+        for badCell in [CGSize.zero, CGSize(width: 0, height: 16), CGSize(width: 8, height: 0)] {
+            rig.viewport.cellSize = badCell
+            _ = rig.coordinator.click(at: CGPoint(x: 16, y: 16))
+            rig.coordinator.scroll(lines: 2, at: CGPoint(x: 16, y: 16))
+            await connection.expectInputs(expectedClick, from: service)
+            rig.viewport.setNeedsLayout()
+            rig.viewport.layoutIfNeeded()
+        }
+
+        // 4. Grid probe and scroll document also reject zero cell metrics / zero scale without trapping.
+        let probeCoordinator = GhosttyGridProbe.Coordinator()
+        probeCoordinator.size = CGSize(width: 320, height: 400)
+        var probeGrids: [TerminalGrid] = []
+        probeCoordinator.onGrid = { probeGrids.append($0) }
+        probeCoordinator.terminalDidResize(.init(columns: 40, rows: 10, widthPixels: 0, heightPixels: 0, cellWidthPixels: 0, cellHeightPixels: 0))
+        probeCoordinator.terminalDidResize(.init(columns: 40, rows: 10, widthPixels: 320, heightPixels: 240, cellWidthPixels: 0, cellHeightPixels: 24))
+        probeCoordinator.terminalDidResize(.init(columns: 40, rows: 10, widthPixels: 320, heightPixels: 240, cellWidthPixels: 16, cellHeightPixels: 0))
+        #expect(probeCoordinator.cellSize == nil)
+        probeCoordinator.cellSize = CGSize(width: 16, height: 32)
+        probeCoordinator.publish(scale: 0)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(probeGrids.isEmpty)
+
+        let zeroDoc = TerminalScrollDocument(scrollbar: .init(total: 50, offset: 10, len: 10), rowHeight: 0, viewportHeight: 200)
+        #expect(zeroDoc.row(at: 100) == 0)
+        #expect(TerminalGrid(size: CGSize(width: 320, height: 400), cellSize: .zero) == TerminalGrid(columns: 20, rows: 8))
+    }
+
     private func service(columns: Int = 40, rows: Int = 10, id: String = "s", connection: MockConnection? = nil) async -> TerminalSession {
         let service = TerminalSession(id: id, connection: connection ?? MockConnection(scripted: true))
         service.connectionChanged(.connected); service.attach(columns: columns, rows: rows)
@@ -2723,6 +2987,13 @@ import UIKit
             if service.output.isEmpty, coordinator.revision == service.revision, coordinator.session.readViewportText() != nil { break }
         } while ContinuousClock.now < deadline
         #expect(service.output.isEmpty, "Renderer did not acknowledge pending output")
+    }
+    func waitForScrollback() async {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while viewport.documentView.contentOffset.y <= 0 && ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(viewport.documentView.contentOffset.y > 0, "Scrollbar did not report scrollback")
     }
     func waitForTextChange(from previous: String) async {
         let deadline = ContinuousClock.now + .seconds(2)
