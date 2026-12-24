@@ -302,6 +302,7 @@ struct TerminalComposeEditor: UIViewRepresentable {
         view.delegate = nil
     }
     func updateUIView(_ view: TerminalComposeTextView, context: Context) {
+        let _ = context.environment.locale
         handle.editor = view
         context.coordinator.text = $text
         context.coordinator.onFocusChange = onFocusChange
@@ -423,10 +424,13 @@ final class TerminalComposeTextView: UITextView {
         smartInsertDeleteType = .no
         inlinePredictionType = .no
         mathExpressionCompletionType = .no
-        accessibilityLabel = AppLocale.string("Compose draft")
         accessibilityIdentifier = "terminal.compose.draft"
     }
     required init?(coder: NSCoder) { nil }
+    override var accessibilityLabel: String? {
+        get { super.accessibilityLabel ?? AppLocale.string("Compose draft") }
+        set { super.accessibilityLabel = newValue }
+    }
     func applyTheme(_ theme: TerminalThemeID) {
         guard appliedTheme != theme else { return }
         appliedTheme = theme

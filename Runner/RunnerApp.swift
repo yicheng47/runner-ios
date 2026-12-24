@@ -8,9 +8,11 @@ struct RunnerApp: App {
     @Environment(\.scenePhase) private var phase
     init() {
         let origin = AccountService.launchOrigin(ProcessInfo.processInfo.arguments)
+        let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
         _store = State(initialValue: Hosts(
             systemScheme: UITraitCollection.current.userInterfaceStyle == .dark ? .dark : .light,
-            service: AccountService(origin: origin)
+            service: AccountService(origin: origin),
+            syncsAppLocale: !isRunningTests
         ))
     }
     var body: some Scene {

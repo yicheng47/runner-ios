@@ -656,7 +656,10 @@ struct SettingsRedesignTests {
         #expect(GhosttyViewport.pinchedFontSize(from: 14, scale: 0) == 14)
     }
 
-    @Test func settingsViewLanguageRowFollowsTerminalLocalizesAndOpensAppSettings() async throws {
+    @Test func settingsViewLanguageRowFollowsTerminalShowsDetailAndPushesInAppLanguageScreen() async throws {
+        UIView.setAnimationsEnabled(false)
+        defer { UIView.setAnimationsEnabled(true) }
+
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previousKey = scene.keyWindow
         let window = UIWindow(windowScene: scene)
@@ -671,7 +674,6 @@ struct SettingsRedesignTests {
         let suite = "SettingsLanguageRow.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        let store = Hosts(defaults: defaults, keychain: KeychainStore(service: suite))
 
         func findA11y(identifier: String, in root: AnyObject) -> NSObject? {
             if let obj = root as? NSObject,
@@ -711,49 +713,75 @@ struct SettingsRedesignTests {
             return element.accessibilityFrame
         }
 
-        func waitFor(_ predicate: () -> Bool) async -> Bool {
-            for _ in 0..<80 {
+        func pumpMainRunLoop(rounds: Int = 6) {
+            for _ in 0..<rounds {
                 window.setNeedsLayout()
                 window.layoutIfNeeded()
+                RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.015))
+            }
+            window.setNeedsLayout()
+            window.layoutIfNeeded()
+        }
+
+        func waitFor(_ predicate: () -> Bool) -> Bool {
+            for _ in 0..<40 {
+                pumpMainRunLoop(rounds: 1)
                 if predicate() { return true }
-                try? await Task.sleep(for: .milliseconds(20))
             }
             return predicate()
         }
 
-        let expectedSettingsURL = try #require(URL(string: UIApplication.openSettingsURLString))
-        let scenarios: [(identifier: String, expectedTitle: String, expectedDetail: String, expectedTerminal: String, textSize: UITextSizePreset)] = [
-            ("en", "Language", "English", "Terminal", .default),
-            ("zh-Hans", "语言", "简体中文", "终端", .extraLarge),
-            ("zh-Hant", "Language", "English", "Terminal", .default),
+        struct SettingsNavHarness: View {
+            @Environment(Hosts.self) private var store
+            let fixedLocale: Locale?
+
+            var body: some View {
+                @Bindable var store = store
+                NavigationStack(path: $store.path) {
+                    SettingsView()
+                        .navigationDestination(for: AppDestination.self) { destination in
+                            if case .settingsPage(let page) = destination {
+                                SettingsDetailView(page: page)
+                            }
+                        }
+                }
+                .environment(\.locale, fixedLocale ?? store.effectiveLocale)
+            }
+        }
+
+        let scenarios: [(identifier: String, language: AppLanguage, expectedTitle: String, expectedDetail: String, expectedTerminal: String, textSize: UITextSizePreset)] = [
+            ("en", .system, "Language", "System · English", "Terminal", .default),
+            ("zh-Hans", .system, "语言", "跟随系统 · 简体中文", "终端", .extraLarge),
+            ("zh-Hant", .system, "Language", "System · English", "Terminal", .default),
+            ("en", .english, "Language", "English", "Terminal", .default),
+            ("zh-Hans", .simplifiedChinese, "语言", "简体中文", "终端", .default),
         ]
 
         for scenario in scenarios {
             let locale = Locale(identifier: scenario.identifier)
             var openedURLs: [URL] = []
+            let store = Hosts(defaults: defaults, keychain: KeychainStore(service: suite))
+            store.language = scenario.language
 
-            try await AppLocale.$override.withValue(locale) {
+            try AppLocale.$override.withValue(locale) {
                 window.rootViewController = UIHostingController(
-                    rootView: NavigationStack {
-                        SettingsView()
-                    }
-                    .environment(store)
-                    .environment(\.locale, locale)
-                    .environment(\.uiTextSize, scenario.textSize)
-                    .environment(\.openURL, OpenURLAction { url in
-                        openedURLs.append(url)
-                        return .handled
-                    })
+                    rootView: SettingsNavHarness(fixedLocale: locale)
+                        .environment(store)
+                        .environment(\.uiTextSize, scenario.textSize)
+                        .environment(\.openURL, OpenURLAction { url in
+                            openedURLs.append(url)
+                            return .handled
+                        })
                 )
 
-                #expect(await waitFor {
+                #expect(waitFor {
                     findA11y(identifier: "settings.computers", in: window) != nil
                         && findA11y(identifier: "settings.appearance", in: window) != nil
                         && findA11y(identifier: "settings.terminal", in: window) != nil
                         && findA11y(identifier: "settings.language", in: window) != nil
                         && findA11y(identifier: "settings.about", in: window) != nil
                         && findA11y(identifier: "settings.help", in: window) != nil
-                }, "Expected all Settings rows in \(scenario.identifier)")
+                }, "Expected all Settings rows in \(scenario.identifier) / \(scenario.language.rawValue)")
 
                 let computers = try #require(findA11y(identifier: "settings.computers", in: window))
                 let appearance = try #require(findA11y(identifier: "settings.appearance", in: window))
@@ -789,10 +817,255 @@ struct SettingsRedesignTests {
                 #expect(languageLabel.contains(scenario.expectedTitle), "Expected '\(scenario.expectedTitle)' in '\(languageLabel)'")
                 #expect(languageLabel.contains(scenario.expectedDetail), "Expected '\(scenario.expectedDetail)' in '\(languageLabel)'")
 
+                // Tapping Language pushes the in-app Language screen instead of opening iOS Settings.
                 #expect(language.accessibilityActivate())
-                #expect(await waitFor { !openedURLs.isEmpty })
-                #expect(openedURLs == [expectedSettingsURL])
+                #expect(waitFor {
+                    store.path == [.settingsPage(.language)]
+                        && findA11y(identifier: "settings.language.system", in: window) != nil
+                        && findA11y(identifier: "settings.language.en", in: window) != nil
+                        && findA11y(identifier: "settings.language.zhHans", in: window) != nil
+                }, "Expected tapping Language row to push LanguageSettingsView")
+                #expect(openedURLs.isEmpty)
             }
         }
+    }
+
+    @Test func languageSettingsViewSelectionIdentifiersLiveSwitchingAndPersistence() throws {
+        UIView.setAnimationsEnabled(false)
+        defer { UIView.setAnimationsEnabled(true) }
+
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousKey = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 375, height: 667)
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previousKey?.makeKey()
+        }
+
+        let suite = "LanguagePickerLive.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        func findA11y(identifier: String, in root: AnyObject) -> NSObject? {
+            if let obj = root as? NSObject,
+               let id = obj.value(forKey: "accessibilityIdentifier") as? String,
+               id == identifier {
+                return obj
+            }
+            if let obj = root as? NSObject {
+                if let elements = obj.accessibilityElements {
+                    for child in elements {
+                        if let found = findA11y(identifier: identifier, in: child as AnyObject) { return found }
+                    }
+                } else {
+                    let count = obj.accessibilityElementCount()
+                    if count != NSNotFound && count > 0 {
+                        for idx in 0..<count {
+                            if let child = obj.accessibilityElement(at: idx),
+                               let found = findA11y(identifier: identifier, in: child as AnyObject) {
+                                return found
+                            }
+                        }
+                    }
+                }
+            }
+            if let view = root as? UIView {
+                for sub in view.subviews {
+                    if let found = findA11y(identifier: identifier, in: sub) { return found }
+                }
+            }
+            return nil
+        }
+
+        func collectLabels(in root: AnyObject) -> [String] {
+            var labels: [String] = []
+            func walk(_ node: AnyObject) {
+                if let obj = node as? NSObject {
+                    if let label = obj.accessibilityLabel, !label.isEmpty { labels.append(label) }
+                    if let elements = obj.accessibilityElements {
+                        for child in elements { walk(child as AnyObject) }
+                    } else {
+                        let count = obj.accessibilityElementCount()
+                        if count != NSNotFound && count > 0 {
+                            for idx in 0..<count {
+                                if let child = obj.accessibilityElement(at: idx) { walk(child as AnyObject) }
+                            }
+                        }
+                    }
+                }
+                if let view = node as? UIView {
+                    for sub in view.subviews { walk(sub) }
+                }
+            }
+            walk(root)
+            return labels
+        }
+
+        func findNavBar(in view: UIView) -> UINavigationBar? {
+            if let bar = view as? UINavigationBar { return bar }
+            for sub in view.subviews {
+                if let found = findNavBar(in: sub) { return found }
+            }
+            return nil
+        }
+
+        func frame(of element: NSObject) -> CGRect {
+            if let view = element as? UIView {
+                return view.convert(view.bounds, to: window)
+            }
+            return element.accessibilityFrame
+        }
+
+        func pump(rounds: Int = 6) {
+            for _ in 0..<rounds {
+                window.setNeedsLayout()
+                window.layoutIfNeeded()
+                RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.015))
+            }
+            window.setNeedsLayout()
+            window.layoutIfNeeded()
+        }
+
+        struct LiveLanguageHarness: View {
+            @Environment(Hosts.self) private var store
+            var textSize: UITextSizePreset = .default
+            var dynamicType: DynamicTypeSize = .large
+
+            var body: some View {
+                @Bindable var store = store
+                NavigationStack(path: $store.path) {
+                    SettingsView()
+                        .navigationDestination(for: AppDestination.self) { destination in
+                            if case .settingsPage(let page) = destination {
+                                SettingsDetailView(page: page)
+                            }
+                        }
+                }
+                .environment(\.locale, store.effectiveLocale)
+                .environment(\.uiTextSize, textSize)
+                .environment(\.dynamicTypeSize, dynamicType)
+            }
+        }
+
+        try AppLocale.withIsolatedActiveLocale {
+            let systemResolved = AppLocale.systemLanguageDisplayName()
+            let systemIsChinese = systemResolved == "简体中文"
+
+            let store = Hosts(defaults: defaults, keychain: KeychainStore(service: suite), syncsAppLocale: true)
+            store.path = [.settingsPage(.language)]
+
+            window.rootViewController = UIHostingController(rootView: LiveLanguageHarness().environment(store))
+            pump(rounds: 10)
+
+            let sysRow = try #require(findA11y(identifier: "settings.language.system", in: window))
+            let enRow = try #require(findA11y(identifier: "settings.language.en", in: window))
+            let zhRow = try #require(findA11y(identifier: "settings.language.zhHans", in: window))
+
+            // Order, minimum heights, and 375 pt fit.
+            let sysFrame = frame(of: sysRow)
+            let enFrame = frame(of: enRow)
+            let zhFrame = frame(of: zhRow)
+            #expect(sysFrame.maxY <= enFrame.minY + 1)
+            #expect(enFrame.maxY <= zhFrame.minY + 1)
+            for rect in [sysFrame, enFrame, zhFrame] {
+                #expect(rect.minX >= 0 && rect.maxX <= 375.5)
+                #expect(rect.height >= 55)
+            }
+
+            // Initial .system selection reflects the bundle's actual resolved iOS language.
+            #expect(sysRow.accessibilityTraits.contains(.selected))
+            #expect(!enRow.accessibilityTraits.contains(.selected))
+            #expect(!zhRow.accessibilityTraits.contains(.selected))
+            #expect((sysRow.accessibilityLabel ?? "").contains(systemIsChinese ? "跟随系统" : "System"))
+            #expect((sysRow.accessibilityLabel ?? "").contains(systemIsChinese ? "跟随 iPhone · \(systemResolved)" : "Follows iPhone · \(systemResolved)"))
+            #expect((enRow.accessibilityLabel ?? "").contains("English"))
+            #expect((enRow.accessibilityLabel ?? "").contains(systemIsChinese ? "英语" : "English"))
+            #expect((zhRow.accessibilityLabel ?? "").contains("简体中文"))
+            #expect((zhRow.accessibilityLabel ?? "").contains(systemIsChinese ? "简体中文" : "Simplified Chinese"))
+            let initialLabels = collectLabels(in: window)
+            let expectedInitialHeader = systemIsChinese ? "应用语言" : "App language"
+            let expectedInitialNote = systemIsChinese
+                ? "立即应用于 Runner 界面。系统提示以及相机或局域网权限弹窗仍跟随 iOS「设置 › App › Runner › 语言」。"
+                : "Applies immediately across Runner’s interface. System alerts and camera or local-network prompts still follow iOS Settings › Apps › Runner › Language."
+            #expect(initialLabels.contains { $0.localizedCaseInsensitiveContains(expectedInitialHeader) })
+            #expect(initialLabels.contains { $0.contains(expectedInitialNote) })
+            if let navBar = findNavBar(in: window) {
+                #expect(navBar.topItem?.title == (systemIsChinese ? "语言" : "Language"))
+            }
+
+            // Tap 简体中文 -> switches immediately without restart.
+            #expect(zhRow.accessibilityActivate())
+            pump(rounds: 10)
+            #expect(store.language == .simplifiedChinese)
+            #expect(defaults.string(forKey: "appLanguage.v1") == "zh-Hans")
+
+            let zhSys = try #require(findA11y(identifier: "settings.language.system", in: window))
+            let zhEn = try #require(findA11y(identifier: "settings.language.en", in: window))
+            let zhCn = try #require(findA11y(identifier: "settings.language.zhHans", in: window))
+            #expect(!zhSys.accessibilityTraits.contains(.selected))
+            #expect(!zhEn.accessibilityTraits.contains(.selected))
+            #expect(zhCn.accessibilityTraits.contains(.selected))
+            #expect((zhSys.accessibilityLabel ?? "").contains("跟随系统"))
+            #expect((zhSys.accessibilityLabel ?? "").contains("跟随 iPhone · \(systemResolved)"))
+            #expect((zhEn.accessibilityLabel ?? "").contains("English"))
+            #expect((zhEn.accessibilityLabel ?? "").contains("英语"))
+            #expect((zhCn.accessibilityLabel ?? "").contains("简体中文"))
+            let zhLabels = collectLabels(in: window)
+            #expect(zhLabels.contains { $0.contains("应用语言") })
+            #expect(zhLabels.contains { $0.contains("立即应用于 Runner 界面。系统提示以及相机或局域网权限弹窗仍跟随 iOS「设置 › App › Runner › 语言」。") })
+            if let navBar = findNavBar(in: window) {
+                #expect(navBar.topItem?.title == "语言")
+            }
+
+            // Pop back to Settings and confirm Settings rows immediately reflect Simplified Chinese.
+            store.path = []
+            pump(rounds: 10)
+            let settingsLangRow = try #require(findA11y(identifier: "settings.language", in: window))
+            #expect((settingsLangRow.accessibilityLabel ?? "").contains("语言"))
+            #expect((settingsLangRow.accessibilityLabel ?? "").contains("简体中文"))
+
+            // Push back, test XL + AX1 layout cleanly wraps without clipping, then switch to English and back to System.
+            store.path = [.settingsPage(.language)]
+            window.rootViewController = UIHostingController(
+                rootView: LiveLanguageHarness(textSize: .extraLarge, dynamicType: .accessibility1).environment(store)
+            )
+            pump(rounds: 10)
+            let largeEn = try #require(findA11y(identifier: "settings.language.en", in: window))
+            let largeSys = try #require(findA11y(identifier: "settings.language.system", in: window))
+            #expect(frame(of: largeSys).maxX <= 375.5 && frame(of: largeEn).maxX <= 375.5)
+
+            #expect(largeEn.accessibilityActivate())
+            pump(rounds: 10)
+            #expect(store.language == .english)
+            #expect(defaults.string(forKey: "appLanguage.v1") == "en")
+            let enSysAfter = try #require(findA11y(identifier: "settings.language.system", in: window))
+            #expect((enSysAfter.accessibilityLabel ?? "").contains("System"))
+            #expect((enSysAfter.accessibilityLabel ?? "").contains("Follows iPhone · \(systemResolved)"))
+            let enLabels = collectLabels(in: window)
+            #expect(enLabels.contains { $0.localizedCaseInsensitiveContains("App language") })
+            #expect(enLabels.contains { $0.contains("Applies immediately across Runner’s interface. System alerts and camera or local-network prompts still follow iOS Settings › Apps › Runner › Language.") })
+            if let navBar = findNavBar(in: window) {
+                #expect(navBar.topItem?.title == "Language")
+            }
+
+            // Reload fresh Hosts to confirm explicit selection persists across relaunch.
+            let relaunched = Hosts(defaults: defaults, keychain: KeychainStore(service: suite), syncsAppLocale: true)
+            #expect(relaunched.language == .english)
+
+            // Return to System and verify UI matches the bundle's actual resolved iOS language.
+            let sysAgain = try #require(findA11y(identifier: "settings.language.system", in: window))
+            #expect(sysAgain.accessibilityActivate())
+            pump(rounds: 10)
+            #expect(store.language == .system)
+            #expect(defaults.string(forKey: "appLanguage.v1") == "system")
+            #expect(AppLocale.activeLocale == nil)
+            if let navBar = findNavBar(in: window) {
+                #expect(navBar.topItem?.title == (systemIsChinese ? "语言" : "Language"))
+            }
+        }
+        #expect(AppLocale.activeLocale == nil)
     }
 }

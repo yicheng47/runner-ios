@@ -1110,4 +1110,452 @@ struct LocalizationTests {
             }
         }
     }
+
+    // MARK: - In-app language persistence, live AppLocale slot, feed projections, UIKit labels, and SwiftUI propagation
+
+    @MainActor
+    @Test func inAppLanguagePersistenceActiveLocalePrecedenceUIKitLabelsAndFeedProjections() async throws {
+        #expect(AppLanguage.system.rawValue == "system")
+        #expect(AppLanguage.english.rawValue == "en")
+        #expect(AppLanguage.simplifiedChinese.rawValue == "zh-Hans")
+        #expect(AppLanguage.allCases == [.system, .english, .simplifiedChinese])
+
+        let suite = "InAppLanguagePersistence.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        // Unknown/corrupt persisted values cleanly default to .system without writing AppleLanguages.
+        defaults.set("zh-Hant", forKey: "appLanguage.v1")
+        let initial = Hosts(defaults: defaults, keychain: KeychainStore(service: suite))
+        #expect(initial.language == .system)
+        #expect(defaults.persistentDomain(forName: suite)?["AppleLanguages"] == nil)
+
+        try await AppLocale.withIsolatedActiveLocale {
+            let systemResolved = AppLocale.systemLanguageDisplayName()
+            let systemIsChinese = systemResolved == "简体中文"
+            let systemPrefix = systemIsChinese ? "跟随系统" : "System"
+
+            let store = Hosts(defaults: defaults, keychain: KeychainStore(service: suite), syncsAppLocale: true)
+            #expect(store.language == .system)
+            #expect(AppLocale.activeLocale == nil)
+            #expect(store.languageRowDetail(preferredLocalizations: ["en"]) == "\(systemPrefix) · English")
+            #expect(store.languageRowDetail(preferredLocalizations: ["zh-Hant"]) == "\(systemPrefix) · English")
+            #expect(store.languageRowDetail(preferredLocalizations: ["fr"]) == "\(systemPrefix) · English")
+            #expect(store.languageRowDetail(preferredLocalizations: ["zh-Hans"]) == "\(systemPrefix) · 简体中文")
+            AppLocale.$override.withValue(Locale(identifier: "zh-Hant")) {
+                #expect(store.languageRowDetail() == "System · English")
+            }
+
+            // Start explicit-switch checks in .english so assertions never assume the test host runs in English.
+            store.language = .english
+            let terminalView = DisplayTerminalView(frame: .zero)
+            let composeView = TerminalComposeTextView()
+            #expect(terminalView.accessibilityLabel == "Terminal, scroll to explore output")
+            #expect(composeView.accessibilityLabel == "Compose draft")
+
+            // Switch to Simplified Chinese: persists, updates AppLocale, formats dates/lists/plurals, and updates UIKit labels.
+            store.language = .simplifiedChinese
+            #expect(defaults.string(forKey: "appLanguage.v1") == "zh-Hans")
+            #expect(defaults.persistentDomain(forName: suite)?["AppleLanguages"] == nil)
+            #expect(AppLocale.activeLocale == Locale(identifier: "zh-Hans"))
+            #expect(AppLocale.string("Settings") == "设置")
+            #expect(AppLocale.string("\(2) agents") == "2 个智能体")
+            #expect(AppLocale.formatList(["Alpha", "Beta"]) == "Alpha和Beta")
+            #expect(AppLocale.activeLanguageDisplayName(preferredLocalizations: ["en"]) == "简体中文")
+            #expect(store.languageRowDetail(preferredLocalizations: ["en"]) == "简体中文")
+            // System option subtitle still reflects the underlying iOS language, not the active in-app override.
+            #expect(store.resolvedSystemLanguage(preferredLocalizations: ["en"]) == "English")
+            #expect(AppLanguage.system.subtitle(resolvedSystemLanguage: store.resolvedSystemLanguage(preferredLocalizations: ["en"])) == "跟随 iPhone · English")
+            #expect(AppLanguage.english.title == "English")
+            #expect(AppLanguage.english.subtitle(resolvedSystemLanguage: "English") == "英语")
+            #expect(AppLanguage.simplifiedChinese.title == "简体中文")
+            #expect(AppLanguage.simplifiedChinese.subtitle(resolvedSystemLanguage: "English") == "简体中文")
+            #expect(terminalView.accessibilityLabel == "终端，滚动以浏览输出")
+            #expect(composeView.accessibilityLabel == "草稿输入框")
+
+            let sampleDate = Date(timeIntervalSince1970: 1_792_962_000) // 2026-10-25 UTC
+            let utc = try #require(TimeZone(secondsFromGMT: 0))
+            let zhDate = AppLocale.abbreviatedDate(sampleDate, timeZone: utc)
+            #expect(zhDate.contains("2026") && zhDate.contains("10") && zhDate.contains("25") && zhDate.contains("年"))
+
+            // @TaskLocal AppLocale.override stays strictly above AppLocale.activeLocale.
+            AppLocale.$override.withValue(Self.en) {
+                #expect(AppLocale.current == Self.en)
+                #expect(AppLocale.string("Settings") == "Settings")
+                #expect(AppLocale.activeLanguageDisplayName(preferredLocalizations: ["zh-Hans"]) == "English")
+            }
+            #expect(AppLocale.string("Settings") == "设置")
+
+            // Reloading from the same UserDefaults restores .simplifiedChinese and applies activeLocale on load.
+            AppLocale.setActiveLocale(nil)
+            let reloaded = Hosts(defaults: defaults, keychain: KeychainStore(service: suite), syncsAppLocale: true)
+            #expect(reloaded.language == .simplifiedChinese)
+            #expect(AppLocale.activeLocale == Locale(identifier: "zh-Hans"))
+            #expect(AppLocale.string("Language") == "语言")
+
+            // Switch to explicit English on a simulated Chinese iPhone.
+            reloaded.language = .english
+            #expect(defaults.string(forKey: "appLanguage.v1") == "en")
+            #expect(AppLocale.activeLocale == Locale(identifier: "en"))
+            #expect(AppLocale.string("Settings") == "Settings")
+            #expect(AppLocale.string("\(2) agents") == "2 agents")
+            #expect(AppLocale.formatList(["Alpha", "Beta"]) == "Alpha and Beta")
+            let enDate = AppLocale.abbreviatedDate(sampleDate, timeZone: utc)
+            #expect(enDate.contains("Oct") && enDate.contains("2026"))
+            #expect(reloaded.languageRowDetail(preferredLocalizations: ["zh-Hans"]) == "English")
+            #expect(reloaded.resolvedSystemLanguage(preferredLocalizations: ["zh-Hans"]) == "简体中文")
+            #expect(AppLanguage.system.subtitle(resolvedSystemLanguage: reloaded.resolvedSystemLanguage(preferredLocalizations: ["zh-Hans"])) == "Follows iPhone · 简体中文")
+            #expect(AppLanguage.english.subtitle(resolvedSystemLanguage: "简体中文") == "English")
+            #expect(AppLanguage.simplifiedChinese.subtitle(resolvedSystemLanguage: "简体中文") == "Simplified Chinese")
+            #expect(terminalView.accessibilityLabel == "Terminal, scroll to explore output")
+            #expect(composeView.accessibilityLabel == "Compose draft")
+
+            // NonEchoingPairingLinkField updates its UIKit accessibilityLabel on language switches.
+            let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+            let previousKey = scene.keyWindow
+            let fieldWindow = UIWindow(windowScene: scene)
+            fieldWindow.frame = CGRect(x: 0, y: 0, width: 320, height: 100)
+            let fieldHost = UIHostingController(
+                rootView: NonEchoingPairingLinkField(
+                    placeholder: "runner://pair",
+                    isDisabled: false,
+                    textColor: .label,
+                    placeholderColor: .secondaryLabel,
+                    tintColor: .systemGreen,
+                    font: .preferredFont(forTextStyle: .body),
+                    clearToken: 0,
+                    submitToken: 0,
+                    hasInput: .constant(false),
+                    onTypingChanged: {},
+                    onSubmit: { _ in }
+                )
+            )
+            fieldWindow.rootViewController = fieldHost
+            fieldWindow.makeKeyAndVisible()
+            defer {
+                fieldWindow.isHidden = true
+                fieldWindow.rootViewController = nil
+                previousKey?.makeKey()
+            }
+            @MainActor func pump(_ target: UIWindow) {
+                target.setNeedsLayout()
+                target.layoutIfNeeded()
+                RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02))
+                target.setNeedsLayout()
+                target.layoutIfNeeded()
+            }
+            @MainActor func findLinkField(in view: UIView) -> NonEchoingLinkTextField? {
+                if let f = view as? NonEchoingLinkTextField { return f }
+                for sub in view.subviews {
+                    if let found = findLinkField(in: sub) { return found }
+                }
+                return nil
+            }
+            pump(fieldWindow)
+            let mountedLinkField = try #require(findLinkField(in: fieldWindow))
+            #expect(mountedLinkField.accessibilityLabel == "Pairing link")
+            reloaded.language = .simplifiedChinese
+            fieldHost.rootView = NonEchoingPairingLinkField(
+                placeholder: "runner://pair",
+                isDisabled: false,
+                textColor: .label,
+                placeholderColor: .secondaryLabel,
+                tintColor: .systemGreen,
+                font: .preferredFont(forTextStyle: .body),
+                clearToken: 0,
+                submitToken: 0,
+                hasInput: .constant(false),
+                onTypingChanged: {},
+                onSubmit: { _ in }
+            )
+            pump(fieldWindow)
+            #expect(mountedLinkField.accessibilityLabel == "配对链接")
+
+            // Switch back to .system: activeLocale clears and preserves system hour-cycle formatting.
+            reloaded.language = .system
+            #expect(defaults.string(forKey: "appLanguage.v1") == "system")
+            #expect(AppLocale.activeLocale == nil)
+            #expect(AppLocale.current == Locale.current)
+            #expect(reloaded.effectiveLocale == Locale.autoupdatingCurrent)
+            let expectedSystemTime = AppLocale.shortTime(from: Date(timeIntervalSince1970: 1_798_056_300), timeZone: utc, locale: .current)
+            #expect(AppLocale.shortTime(from: Date(timeIntervalSince1970: 1_798_056_300), timeZone: utc) == expectedSystemTime)
+
+            // Live switching refreshes cached HostStore mission feed projections across all hosts.
+            let mac = MockData.mac
+            let startSig = try JSONValue.object([
+                "id": .string("e-start"), "ts": .string("2026-12-23T20:05:00Z"), "from": .string("system"),
+                "to": .array([]), "kind": .string("signal"), "signal": .string("mission_start"),
+                "payload": .object(["title": .string("Live Switch")])
+            ]).decode(Companion.FeedEntry.self)
+            let account = try await MockAccount([
+                .init(
+                    id: mac,
+                    name: "MacBook Pro",
+                    overview: MockData.overview(for: mac),
+                    feeds: ["562": .init(entries: [startSig], before: nil)]
+                )
+            ], syncsAppLocale: true).start()
+            defer { account.finish() }
+
+            let liveHosts = account.hosts
+            let host = try #require(liveHosts.computer(mac))
+            await host.loadFeed("562")
+            let projection = host.feedProjection(for: "562")
+            let expectedSystemStart = systemIsChinese ? "任务已开始：Live Switch" : "Mission started: Live Switch"
+            #expect(projection.events.first?.text == expectedSystemStart)
+
+            liveHosts.language = .english
+            #expect(projection.events.first?.text == "Mission started: Live Switch")
+
+            liveHosts.language = .simplifiedChinese
+            #expect(projection.events.first?.text == "任务已开始：Live Switch")
+
+            liveHosts.language = .english
+            #expect(projection.events.first?.text == "Mission started: Live Switch")
+
+            liveHosts.language = .system
+            #expect(AppLocale.activeLocale == nil)
+            #expect(projection.events.first?.text == expectedSystemStart)
+        }
+
+        // Isolated test scope must never leak global AppLocale.activeLocale state.
+        #expect(AppLocale.activeLocale == nil)
+    }
+
+    @MainActor
+    @Test func retainedSidebarRefreshAndSignOutErrorsReLocalizeAfterLanguageSwitchWithoutRetrying() async throws {
+        try await AppLocale.withIsolatedActiveLocale {
+            let suite = "RetainedErrorsRelocalize.\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite)!
+            let baseKeychain = KeychainStore(service: suite)
+            try baseKeychain.saveDeviceCredential("active-cred")
+            let failingKeychain = KeychainStore.failingOnce(service: suite, account: "device")
+            let accountStore = AccountStore(service: AccountService(), keychain: failingKeychain, presentWebSession: false)
+            let store = Hosts(defaults: defaults, keychain: failingKeychain, account: accountStore, syncsAppLocale: true)
+            defer {
+                try? baseKeychain.deleteDeviceCredential()
+                try? baseKeychain.savePendingSignOuts([])
+                defaults.removePersistentDomain(forName: suite)
+            }
+
+            // 1. Failed sign-out note re-localizes when switching language without retrying sign-out.
+            store.language = .english
+            #expect(accountStore.beginSignOut() == .failed)
+            #expect(accountStore.signOutMessage == "Couldn’t remove the device credential. Try signing out again.")
+
+            store.language = .simplifiedChinese
+            #expect(accountStore.signOutMessage == "无法移除设备凭据。请重试退出登录。")
+
+            store.language = .english
+            #expect(accountStore.signOutMessage == "Couldn’t remove the device credential. Try signing out again.")
+
+            // 2. HostStore delete-project refresh failure & retry-refresh failure re-localize without retrying,
+            // preserving raw server text and force/retry semantics.
+            var initial = MockData.overview(for: MockData.mac)
+            for id in ["draft-email", "web-preview"] {
+                initial.sessions[id]?.status = WireValue(.stopped)
+            }
+            let connection = MockConnection(overview: initial)
+            let host = HostStore(
+                computer: .init(id: MockData.mac.rawValue, name: "MacBook Pro", info: .init(), fingerprint: "mock", online: true),
+                pairing: nil,
+                connection: connection
+            )
+            host.start()
+            defer { Task { await host.stop() } }
+            for _ in 0..<200 where host.state != .connected || host.overview == nil {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+
+            await connection.beforeNextDelete { overview in
+                overview.sessions["draft-email"]?.status = WireValue(.working)
+            }
+            await connection.failNextOverview(.init(code: "timeout", message: "Request timed out"))
+            let refreshFailure = await host.deleteProject("runner-web", force: false)
+            guard case .refreshFailed(let initialCombined) = refreshFailure else {
+                Issue.record("Expected .refreshFailed, got \(refreshFailure)")
+                return
+            }
+            #expect(host.sidebarError == initialCombined)
+            #expect(host.sidebarError?.contains("Couldn’t refresh project counts: Request timed out") == true)
+            #expect(host.sidebarError?.localizedCaseInsensitiveContains("running") == true)
+
+            store.language = .simplifiedChinese
+            #expect(host.sidebarError?.contains("无法刷新项目计数：Request timed out") == true)
+            #expect(host.sidebarError?.localizedCaseInsensitiveContains("running") == true)
+
+            store.language = .english
+            #expect(host.sidebarError?.contains("Couldn’t refresh project counts: Request timed out") == true)
+
+            // Retry refresh failure also re-localizes when switching language without retrying again.
+            await connection.failNextOverview(.init(code: "timeout", message: "Gateway timeout"))
+            #expect(await host.refreshOverviewAfterDeleteFailure() == false)
+            #expect(host.sidebarError == "Couldn’t refresh project counts: Gateway timeout")
+
+            store.language = .simplifiedChinese
+            #expect(host.sidebarError == "无法刷新项目计数：Gateway timeout")
+
+            store.language = .english
+            #expect(host.sidebarError == "Couldn’t refresh project counts: Gateway timeout")
+        }
+        #expect(AppLocale.activeLocale == nil)
+    }
+
+    @MainActor
+    @Test func liveLanguageSwitchPropagatesAcrossContentViewSheetsMissionFeedAndStoppedOverlay() async throws {
+        UIView.setAnimationsEnabled(false)
+        defer { UIView.setAnimationsEnabled(true) }
+
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousKey = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previousKey?.makeKey()
+        }
+
+        func pumpMainRunLoop(in target: UIWindow, rounds: Int = 8) {
+            for _ in 0..<rounds {
+                target.setNeedsLayout()
+                target.layoutIfNeeded()
+                RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.015))
+            }
+            target.setNeedsLayout()
+            target.layoutIfNeeded()
+        }
+
+        func collectA11yLabels(in root: AnyObject) -> [String] {
+            var out: [String] = []
+            func walk(_ node: AnyObject) {
+                if let obj = node as? NSObject {
+                    if let label = obj.accessibilityLabel, !label.isEmpty {
+                        out.append(label)
+                    }
+                    if let elements = obj.accessibilityElements {
+                        for child in elements { walk(child as AnyObject) }
+                    } else {
+                        let count = obj.accessibilityElementCount()
+                        if count != NSNotFound && count > 0 {
+                            for idx in 0..<count {
+                                if let child = obj.accessibilityElement(at: idx) { walk(child as AnyObject) }
+                            }
+                        }
+                    }
+                }
+                if let view = node as? UIView {
+                    for sub in view.subviews { walk(sub) }
+                }
+            }
+            walk(root)
+            return out
+        }
+
+        try await AppLocale.withIsolatedActiveLocale {
+            let mac = MockData.mac
+            let missionID = MissionID(host: mac, local: "562")
+            let startSig = try JSONValue.object([
+                "id": .string("e00"), "ts": .string("2026-12-23T20:05:00Z"), "from": .string("system"),
+                "to": .array([]), "kind": .string("signal"), "signal": .string("mission_start"),
+                "payload": .object(["title": .string("Locale Demo")])
+            ]).decode(Companion.FeedEntry.self)
+            let askEntry = try JSONValue.object([
+                "id": .string("e01"), "ts": .string("2026-12-23T20:06:00Z"), "from": .string("coder"),
+                "to": .array([]), "kind": .string("ask"), "question": .string("q-live"),
+                "prompt": .string("Proceed with live switch?"),
+                "choices": .array([.string("Ship"), .string("Wait")])
+            ]).decode(Companion.FeedEntry.self)
+            var overview = MockData.overview(for: mac)
+            overview.missions[0].asks = [.init(question: "q-live", from: "coder", prompt: "Proceed with live switch?", choices: ["Ship", "Wait"])]
+
+            let account = try await MockAccount([
+                .init(
+                    id: mac,
+                    name: "MacBook Pro",
+                    overview: overview,
+                    feeds: ["562": .init(entries: [startSig, askEntry], before: "older-cursor")]
+                )
+            ], syncsAppLocale: true).start()
+            defer { account.finish() }
+
+            let store = account.hosts
+            let host = try #require(store.computer(mac))
+            await host.loadFeed("562")
+            let systemIsChinese = AppLocale.systemLanguageDisplayName() == "简体中文"
+
+            // 1. ContentView + presented sheet (.runnerSheetAppearance) live switch.
+            store.language = .english
+            let rootController = UIHostingController(rootView: ContentView().environment(store))
+            window.rootViewController = rootController
+            pumpMainRunLoop(in: window)
+
+            store.account.showingSignIn = true
+            for _ in 0..<25 where rootController.presentedViewController == nil {
+                pumpMainRunLoop(in: window, rounds: 2)
+            }
+            let signInVC = try #require(rootController.presentedViewController)
+            pumpMainRunLoop(in: window)
+            #expect(collectA11yLabels(in: signInVC.view).contains { $0.contains("Approve this iPhone") })
+
+            store.language = .simplifiedChinese
+            pumpMainRunLoop(in: window)
+            #expect(collectA11yLabels(in: signInVC.view).contains { $0.contains("批准此 iPhone") })
+
+            store.language = .english
+            pumpMainRunLoop(in: window)
+            #expect(collectA11yLabels(in: signInVC.view).contains { $0.contains("Approve this iPhone") })
+
+            store.language = .system
+            pumpMainRunLoop(in: window)
+            let expectedSystemSignInTitle = systemIsChinese ? "批准此 iPhone" : "Approve this iPhone"
+            #expect(collectA11yLabels(in: signInVC.view).contains { $0.contains(expectedSystemSignInTitle) })
+
+            store.account.cancel()
+            for _ in 0..<25 where rootController.presentedViewController != nil {
+                pumpMainRunLoop(in: window, rounds: 2)
+            }
+
+            // 2. MissionView (UIHostingConfiguration cells) + StoppedChatOverlayView (StoppedOverlayCardHost) live switch.
+            struct MissionAndStoppedHarness: View {
+                @Environment(Hosts.self) private var store
+                let missionID: MissionID
+
+                var body: some View {
+                    VStack(spacing: 0) {
+                        MissionView(id: missionID)
+                        StoppedChatOverlayView(state: .card(.enabled), resume: {})
+                            .frame(height: 240)
+                    }
+                    .environment(\.locale, store.effectiveLocale)
+                }
+            }
+
+            store.language = .english
+            window.rootViewController = UIHostingController(
+                rootView: MissionAndStoppedHarness(missionID: missionID).environment(store)
+            )
+            pumpMainRunLoop(in: window, rounds: 10)
+            let enLabels = collectA11yLabels(in: window)
+            #expect(enLabels.contains { $0.contains("Needs your input") })
+            #expect(enLabels.contains { $0.contains("Mission started: Locale Demo") })
+            #expect(enLabels.contains { $0.contains("Chat stopped") })
+
+            store.language = .simplifiedChinese
+            pumpMainRunLoop(in: window, rounds: 10)
+            let zhLabels = collectA11yLabels(in: window)
+            #expect(zhLabels.contains { $0.contains("需要你输入") })
+            #expect(zhLabels.contains { $0.contains("任务已开始：Locale Demo") })
+            #expect(zhLabels.contains { $0.contains("对话已停止") })
+
+            store.language = .system
+            pumpMainRunLoop(in: window, rounds: 10)
+            let sysLabels = collectA11yLabels(in: window)
+            #expect(sysLabels.contains { $0.contains(systemIsChinese ? "需要你输入" : "Needs your input") })
+            #expect(sysLabels.contains { $0.contains(systemIsChinese ? "任务已开始：Locale Demo" : "Mission started: Locale Demo") })
+            #expect(sysLabels.contains { $0.contains(systemIsChinese ? "对话已停止" : "Chat stopped") })
+        }
+        #expect(AppLocale.activeLocale == nil)
+    }
 }

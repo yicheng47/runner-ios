@@ -2255,6 +2255,22 @@
         }
       }
     },
+    "App language" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App language"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "应用语言"
+          }
+        }
+      }
+    },
     "Appearance" : {
       "localizations" : {
         "en" : {
@@ -2283,6 +2299,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "适用于终端以外的所有界面；终端字号请在「终端 › 字体」中单独设置。"
+          }
+        }
+      }
+    },
+    "Applies immediately across Runner’s interface. System alerts and camera or local-network prompts still follow iOS Settings › Apps › Runner › Language." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Applies immediately across Runner’s interface. System alerts and camera or local-network prompts still follow iOS Settings › Apps › Runner › Language."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "立即应用于 Runner 界面。系统提示以及相机或局域网权限弹窗仍跟随 iOS「设置 › App › Runner › 语言」。"
           }
         }
       }
@@ -5800,6 +5832,22 @@
         }
       }
     },
+    "Follows iPhone · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Follows iPhone · %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟随 iPhone · %@"
+          }
+        }
+      }
+    },
     "Font" : {
       "localizations" : {
         "en" : {
@@ -6711,6 +6759,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "语言"
+          }
+        }
+      }
+    },
+    "language.subtitle.en" : {
+      "comment" : "Localized subtitle under the English language option",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "English"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "英语"
           }
         }
       }
@@ -12851,6 +12916,22 @@
         }
       }
     },
+    "Simplified Chinese" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Simplified Chinese"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "简体中文"
+          }
+        }
+      }
+    },
     "Single-use · 5 min window" : {
       "localizations" : {
         "en" : {
@@ -13431,6 +13512,22 @@
         }
       }
     },
+    "System" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟随系统"
+          }
+        }
+      }
+    },
     "SYSTEM PROMPT" : {
       "localizations" : {
         "en" : {
@@ -13459,6 +13556,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "系统提示词 · 来自角色"
+          }
+        }
+      }
+    },
+    "System · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System · %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟随系统 · %@"
           }
         }
       }

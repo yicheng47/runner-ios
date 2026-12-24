@@ -3,6 +3,7 @@ import SwiftUI
 struct ContentView: View {
     @Environment(Hosts.self) private var store
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.locale) private var systemLocale
     @Environment(\.scenePhase) private var phase
     @State private var pairingSheetActive = false
     @State private var signInSheetActive = false
@@ -77,6 +78,7 @@ struct ContentView: View {
         .onOpenURL { store.handleIncomingURL($0) }
         .tint(Palette.accent)
         .environment(\.uiTextSize, store.appearance.textSize)
+        .environment(\.locale, store.language == .system ? systemLocale : store.effectiveLocale)
         .preferredColorScheme(store.appearance.mode.preferredScheme)
         .onChange(of: colorScheme, initial: true) { _, scheme in store.systemScheme = scheme }
         .onChange(of: phase) { _, phase in

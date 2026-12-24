@@ -4,6 +4,7 @@ import UIKit
 struct MissionView: View {
     @Environment(Hosts.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
     let id: MissionID
     @State private var selectedSlot: SlotID?
     @State private var composer = MissionComposer()
@@ -22,6 +23,7 @@ struct MissionView: View {
         _selectedSlot = State(initialValue: initialSlot)
     }
     var body: some View {
+        let _ = locale
         Group {
             if let mission = store.mission(id), let host = store.computer(id.host) {
                 missionContent(mission, host)
@@ -381,6 +383,7 @@ private struct MissionFeedSection: View {
     let onResumeAll: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.locale) private var locale
     @Environment(\.uiTextSize) private var uiTextSize
     @Environment(\.uiTextSizeCap) private var uiTextSizeCap
     @State private var scrollState: MissionFeedScrollState
@@ -475,6 +478,7 @@ private struct MissionFeedSection: View {
                 supportsDismiss: supportsDismiss,
                 supportsReopen: supportsReopen,
                 theme: store.preferences.theme,
+                locale: locale,
                 uiTextSize: uiTextSize,
                 uiTextSizeCap: uiTextSizeCap,
                 host: host,
@@ -592,6 +596,7 @@ private struct MissionFeedRowAppearance: Equatable {
     let supportsDismiss: Bool
     let supportsReopen: Bool
     let theme: TerminalThemeID
+    let locale: Locale
     let uiTextSize: UITextSizePreset
     let uiTextSizeCap: UITextSizePreset?
     let dynamicTypeSize: DynamicTypeSize
@@ -602,7 +607,8 @@ private struct MissionFeedRowAppearance: Equatable {
     let slotHandles: [SlotID: String]
 
     func typographyDiffers(from other: Self) -> Bool {
-        uiTextSize != other.uiTextSize
+        locale != other.locale
+            || uiTextSize != other.uiTextSize
             || uiTextSizeCap != other.uiTextSizeCap
             || dynamicTypeSize != other.dynamicTypeSize
             || messageAvatarSize != other.messageAvatarSize
@@ -707,6 +713,7 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
     let supportsDismiss: Bool
     let supportsReopen: Bool
     let theme: TerminalThemeID
+    let locale: Locale
     let uiTextSize: UITextSizePreset
     let uiTextSizeCap: UITextSizePreset?
     let host: HostStore
@@ -786,6 +793,7 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
             supportsDismiss: supportsDismiss,
             supportsReopen: supportsReopen,
             theme: theme,
+            locale: locale,
             uiTextSize: uiTextSize,
             uiTextSizeCap: uiTextSizeCap,
             dynamicTypeSize: context.environment.dynamicTypeSize,
@@ -828,6 +836,7 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
             supportsDismiss: false,
             supportsReopen: false,
             theme: .runner,
+            locale: .autoupdatingCurrent,
             uiTextSize: .default,
             uiTextSizeCap: nil,
             dynamicTypeSize: .large,
@@ -1671,6 +1680,7 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
                 cell.configuredEvent = nil
             }
 
+            let locale = appearance.locale
             let uiTextSize = appearance.uiTextSize
             let uiTextSizeCap = appearance.uiTextSizeCap
             switch item {
@@ -1682,6 +1692,7 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
                     MissionLoadEarlierButton(loadingOlder: isLoading, onLoadEarlier: action)
                         .padding(.horizontal, MissionFeedListLayout.rowHorizontalPadding)
                         .padding(.vertical, MissionFeedListLayout.rowVerticalPadding)
+                        .environment(\.locale, locale)
                         .environment(\.uiTextSize, uiTextSize)
                         .environment(\.uiTextSizeCap, uiTextSizeCap)
                 }
@@ -1721,6 +1732,7 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
                         askCellView
                             .padding(.horizontal, MissionFeedListLayout.rowHorizontalPadding)
                             .padding(.vertical, MissionFeedListLayout.rowVerticalPadding)
+                            .environment(\.locale, locale)
                             .environment(\.uiTextSize, uiTextSize)
                             .environment(\.uiTextSizeCap, uiTextSizeCap)
                     }
@@ -1735,6 +1747,7 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
                         goalRow
                             .padding(.horizontal, MissionFeedListLayout.rowHorizontalPadding)
                             .padding(.vertical, MissionFeedListLayout.rowVerticalPadding)
+                            .environment(\.locale, locale)
                             .environment(\.uiTextSize, uiTextSize)
                             .environment(\.uiTextSizeCap, uiTextSizeCap)
                     }
@@ -1749,6 +1762,7 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
                         signalRow
                             .padding(.horizontal, MissionFeedListLayout.rowHorizontalPadding)
                             .padding(.vertical, MissionFeedListLayout.rowVerticalPadding)
+                            .environment(\.locale, locale)
                             .environment(\.uiTextSize, uiTextSize)
                             .environment(\.uiTextSizeCap, uiTextSizeCap)
                     }
@@ -1764,6 +1778,7 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
                         messageRow
                             .padding(.horizontal, MissionFeedListLayout.rowHorizontalPadding)
                             .padding(.vertical, MissionFeedListLayout.rowVerticalPadding)
+                            .environment(\.locale, locale)
                             .environment(\.uiTextSize, uiTextSize)
                             .environment(\.uiTextSizeCap, uiTextSizeCap)
                     }

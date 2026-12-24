@@ -278,6 +278,7 @@ extension View {
         // A presented sheet can retain its original style when a forced scheme returns to Auto.
         tint(Palette.accent)
             .environment(\.uiTextSize, store.appearance.textSize)
+            .environment(\.locale, store.effectiveLocale)
             .preferredColorScheme(store.effectiveTheme.isLight ? .light : .dark)
     }
 
