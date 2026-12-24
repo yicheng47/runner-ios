@@ -638,6 +638,15 @@ struct GhosttyTerminalView: UIViewRepresentable {
 }
 
 final class GhosttyViewport: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
+    static let contentInsets = UIEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
+
+    static func insetSize(for size: CGSize) -> CGSize {
+        CGSize(
+            width: max(0, size.width - contentInsets.left - contentInsets.right),
+            height: max(0, size.height - contentInsets.top - contentInsets.bottom)
+        )
+    }
+
     let renderer: DisplayTerminalView
     let documentView: UIScrollView = TerminalDocumentScrollView()
     private let content = UIView()
@@ -798,11 +807,15 @@ final class GhosttyViewport: UIView, UIScrollViewDelegate, UIGestureRecognizerDe
         // A fraction of a pixel avoids flooring a repeating point fraction one pixel short.
         let size = CGSize(width: (CGFloat(columns) * cell.width * scale + 0.25) / scale,
                           height: (CGFloat(rows) * cell.height * scale + 0.25) / scale)
-        renderer.frame = CGRect(origin: CGPoint(x: 0, y: documentView.contentOffset.y + bounds.height - size.height), size: size)
+        let inset = Self.insetSize(for: bounds.size)
+        // Center only leftover sub-cell slack; wider passive desktop grids stay anchored at the leading inset.
+        let originX = Self.contentInsets.left + floor((max(0, inset.width - size.width) / 2) * scale) / scale
+        let originY = documentView.contentOffset.y + bounds.height - Self.contentInsets.bottom - size.height
+        renderer.frame = CGRect(origin: CGPoint(x: originX, y: originY), size: size)
         renderer.rowHeight = cell.height
         renderer.layoutIfNeeded()
-        guard let cellSize, cellSize.width > 0, cellSize.height > 0, bounds.width > 0, bounds.height > 0 else { return }
-        let grid = TerminalGrid(size: bounds.size, cellSize: cellSize)
+        guard let cellSize, cellSize.width > 0, cellSize.height > 0, inset.width > 0, inset.height > 0 else { return }
+        let grid = TerminalGrid(size: inset, cellSize: cellSize)
         if lastGrid != grid {
             lastGrid = grid
             DispatchQueue.main.async { [weak self] in self?.onGrid?(grid) }
@@ -1510,9 +1523,10 @@ struct GhosttyGridProbe: UIViewRepresentable {
             publish(scale: UIScreen.main.nativeScale)
         }
         func publish(scale: CGFloat) {
-            guard scale > 0, scale.isFinite, let cellSize, cellSize.width > 0, cellSize.height > 0 else { return }
+            let inset = GhosttyViewport.insetSize(for: size)
+            guard scale > 0, scale.isFinite, inset.width > 0, inset.height > 0, let cellSize, cellSize.width > 0, cellSize.height > 0 else { return }
             let cell = CGSize(width: cellSize.width / scale, height: cellSize.height / scale)
-            let grid = TerminalGrid(size: size, cellSize: cell)
+            let grid = TerminalGrid(size: inset, cellSize: cell)
             guard grid != lastGrid else { return }
             lastGrid = grid
             DispatchQueue.main.async { [weak self] in self?.onGrid?(grid) }
