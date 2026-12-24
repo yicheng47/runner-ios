@@ -52,7 +52,6 @@ List changed behaviors and the checks that cover them, including direct regressi
 
 - Follow existing local patterns before adding abstractions; keep changes scoped to the request.
 - Do not revert user changes. Inspect dirty working trees first and preserve unrelated edits.
-- If `make sim` or `xcodegen` modifies `Runner.xcodeproj` purely with a worktree-specific group name and no `project.yml` change was made, restore the tracked project file so PR diffs stay clean.
 - Keep comments rare; explain non-obvious intent, not mechanics.
 - Markdown prose is one paragraph per line, with no hard wraps.
 

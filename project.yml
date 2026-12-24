@@ -18,8 +18,8 @@ packages:
     revision: cfd195c76882aa9b997560ca7cb95d72fbf5db00
 
 configFiles:
-  Debug: Signing.xcconfig
-  Release: Signing.xcconfig
+  Debug: Config/Signing.xcconfig
+  Release: Config/Signing.xcconfig
 
 settings:
   base:
