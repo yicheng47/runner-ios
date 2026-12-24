@@ -245,6 +245,7 @@
 		83E162AB02AF87B6A27F8F7D /* RunnerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerApp.swift; sourceTree = "<group>"; };
 		84899517DBF22AEEC0FEE00D /* LocalComputerDirectory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalComputerDirectory.swift; sourceTree = "<group>"; };
 		85CE30214DF87C28B9582CC1 /* SettingsComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsComponents.swift; sourceTree = "<group>"; };
+		892AB4E710831B012B20C4F3 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		8A587B6947BEDAA5649ECC7A /* SessionSwipeController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionSwipeController.swift; sourceTree = "<group>"; };
 		8C1737904BF0DF5D723D4FE8 /* RemoteTopology.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteTopology.swift; sourceTree = "<group>"; };
 		9071C41D2E8225C0D319050B /* TerminalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalView.swift; sourceTree = "<group>"; };
@@ -275,7 +276,6 @@
 		B55707F10C7A8C2CE09C0A53 /* Catalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Catalog.swift; sourceTree = "<group>"; };
 		B5FADC516780154628C0D142 /* MissionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MissionView.swift; sourceTree = "<group>"; };
 		B68337311BFD407C4D36426B /* HostStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostStore.swift; sourceTree = "<group>"; };
-		B71DFBF6BE1D9F130BCB7372 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		B8ADD92B09480544CEE3F484 /* Noise.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Noise.swift; sourceTree = "<group>"; };
 		BAFBBF584E7459154ABB37B2 /* AvatarTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvatarTests.swift; sourceTree = "<group>"; };
 		BC0844AE75FFD01F8B6B35F3 /* PairingLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingLink.swift; sourceTree = "<group>"; };
@@ -487,6 +487,14 @@
 			path = RunnerTests;
 			sourceTree = "<group>";
 		};
+		3AAAC1A91DE630B00022236D /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				892AB4E710831B012B20C4F3 /* Signing.xcconfig */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
 		4B3F2CDF35A68A4FC49AE9FF /* Companion */ = {
 			isa = PBXGroup;
 			children = (
@@ -510,20 +518,11 @@
 			path = Support;
 			sourceTree = "<group>";
 		};
-		7979E1B51AD3AA62EDDAF0F0 /* feat-4-i18n */ = {
-			isa = PBXGroup;
-			children = (
-				B71DFBF6BE1D9F130BCB7372 /* Signing.xcconfig */,
-			);
-			name = "feat-4-i18n";
-			path = .;
-			sourceTree = "<group>";
-		};
 		813DA9EE07BC3B30725BF5B2 = {
 			isa = PBXGroup;
 			children = (
 				33181FD2856B51A69105D0A8 /* Fixtures */,
-				7979E1B51AD3AA62EDDAF0F0 /* feat-4-i18n */,
+				3AAAC1A91DE630B00022236D /* Config */,
 				0F581CC3412D2F2F02AF1463 /* Runner */,
 				255F1CC48DAF4C9EEF8C9938 /* RunnerTests */,
 				05D9A16B876157F93400D0B8 /* Products */,
@@ -908,7 +907,7 @@
 		};
 		59902B3437269D7EDB4D0AFA /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = B71DFBF6BE1D9F130BCB7372 /* Signing.xcconfig */;
+			baseConfigurationReference = 892AB4E710831B012B20C4F3 /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -985,7 +984,7 @@
 		};
 		7CF6CFF957D9345E14BFCBE0 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = B71DFBF6BE1D9F130BCB7372 /* Signing.xcconfig */;
+			baseConfigurationReference = 892AB4E710831B012B20C4F3 /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
