@@ -140,7 +140,7 @@ struct SidebarSessionRow: View {
                 onMenuBuilderChange(row.id, registrationToken, nil)
             }
         }
-        .alert(row.kind == .mission ? "Rename mission" : host.renameAlertTitle(for: row.localID, in: rowTab), isPresented: $renaming) {
+        .alert(row.kind == .mission ? AppLocale.string("Rename mission") : host.renameAlertTitle(for: row.localID, in: rowTab), isPresented: $renaming) {
             TextField("Name", text: $name)
             Button("Cancel", role: .cancel) {}
             Button("Rename") { perform(.rename, row: row) }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -155,7 +155,7 @@ struct SidebarSessionRow: View {
     }
     private var groupedRowAccessibilityLabel: String {
         [
-            row.runtime?.rawValue ?? "Mission",
+            row.runtime?.displayName ?? AppLocale.string("Mission"),
             row.title,
             subtitleText,
             (showProject && row.project != nil) ? row.projectName : nil,
@@ -196,14 +196,14 @@ struct SidebarSessionRow: View {
         )
     }
     static func linkGroupActionTitle(open: Bool) -> String {
-        open ? "Collapse missions" : "Expand missions"
+        open ? AppLocale.string("Collapse missions") : AppLocale.string("Expand missions")
     }
     private func groupedRowAccessibilityNode(expanded: Bool) -> some View {
         Text(groupedRowAccessibilityLabel)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(groupedRowAccessibilityLabel)
-            .accessibilityValue("")
+            .accessibilityValue(Text(verbatim: ""))
             .accessibilityAction { if rowInteractive { open() } }
             .accessibilityActions {
                 if usesGlassMenu && !archiving {
@@ -306,7 +306,7 @@ struct SidebarSessionRow: View {
                 .gesture(LongPressMenuGesture(enabled: row.kind != .mission && usesGlassMenu && rowInteractive && !isSwipeOpen && !isSwipeDragging) { showMenu(livePage, $0) })
                 .allowsHitTesting(rowInteractive)
                 .accessibilityElement(children: .combine)
-                .accessibilityValue(archiving ? "Archiving" : "")
+                .accessibilityValue(archiving ? AppLocale.string("Archiving") : "")
                 .accessibilityAction { if rowInteractive { open() } }
                 .accessibilityActions {
                     if usesGlassMenu && !archiving { Button("Actions") { showMenu(livePage, .init(x: 0, y: 200)) } }
@@ -327,7 +327,7 @@ struct SidebarSessionRow: View {
                         Text(missing.prefix)
                             .lineLimit(1)
                             .truncationMode(.tail)
-                        Text(" › ")
+                        Text(verbatim: " › ")
                             .lineLimit(1)
                             .fixedSize()
                             .layoutPriority(1)
@@ -601,17 +601,34 @@ struct SidebarSessionRow: View {
     private func confirmationTitle(_ action: SidebarAction, row: SidebarRow) -> String {
         if action == .stopAll {
             let count = host.runningSlots(row.localID)
-            return count == 1 ? "Stop the running slot?" : "Stop all \(count) running slots?"
+            return AppLocale.string("Stop all \(count) running slots?")
         }
-        return "\(action == .close ? "Close" : "Archive") \(row.title)?"
+        return action == .close
+            ? AppLocale.string("Close \(row.title)?")
+            : AppLocale.string("Archive \(row.title)?")
     }
-    private func confirmationButton(_ action: SidebarAction, row: SidebarRow) -> String { action == .close ? "Close terminal" : action == .stopAll ? "Stop all" : row.kind == .mission ? "Archive Mission" : "Archive Chat" }
+    private func confirmationButton(_ action: SidebarAction, row: SidebarRow) -> String {
+        action == .close
+            ? AppLocale.string("Close terminal")
+            : action == .stopAll
+                ? AppLocale.string("Stop all")
+                : row.kind == .mission ? AppLocale.string("Archive Mission") : AppLocale.string("Archive Chat")
+    }
     private func confirmationMessage(_ action: SidebarAction, row: SidebarRow) -> String {
         switch action {
-        case .stopAll: "Every agent stops. The feed and event log stay, and Resume picks the conversation up."
-        case .close: "This ends the shell on \(host.computer.name)."
+        case .stopAll: return AppLocale.string("Every agent stops. The feed and event log stay, and Resume picks the conversation up.")
+        case .close: return AppLocale.string("This ends the shell on \(host.computer.name).")
         default:
-            row.kind == .mission ? "The feed and event log go to Archived on \(host.computer.name)." : row.stopped ? "Restore the chat from Archived on \(host.computer.name)." : "\(row.runtime?.rawValue ?? "The agent") is still working. Archiving stops it; restore the chat from Archived on \(host.computer.name)."
+            if row.kind == .mission {
+                return AppLocale.string("The feed and event log go to Archived on \(host.computer.name).")
+            }
+            if row.stopped {
+                return AppLocale.string("Restore the chat from Archived on \(host.computer.name).")
+            }
+            if let runtime = row.runtime {
+                return AppLocale.string("\(runtime.displayName) is still working. Archiving stops it; restore the chat from Archived on \(host.computer.name).")
+            }
+            return AppLocale.string("The agent is still working. Archiving stops it; restore the chat from Archived on \(host.computer.name).")
         }
     }
 }
@@ -690,15 +707,15 @@ struct LinkGroupToggle: View {
     @UIScaledMetric(relativeTo: .caption) private var pillHeight: CGFloat = 24
 
     static func accessibilityLabel(count: Int) -> String {
-        count == 1 ? "1 linked mission" : "\(count) linked missions"
+        AppLocale.string("\(count) linked missions")
     }
 
     static func accessibilityValue(expanded: Bool, rollup: StatusGlyphKind?) -> String {
-        if expanded { return "Expanded" }
+        if expanded { return AppLocale.string("Expanded") }
         if let rollup, rollup.rollupPriority > 0 {
-            return "Collapsed, \(rollup.rollupAccessibilityLabel)"
+            return AppLocale.string("Collapsed, \(rollup.rollupAccessibilityLabel)")
         }
-        return "Collapsed"
+        return AppLocale.string("Collapsed")
     }
 
     private var fillColor: Color? {
@@ -765,7 +782,7 @@ struct LinkGroupToggle: View {
         Button(action: action) {
             HStack(spacing: 4) {
                 leadingGlyph
-                Text("\(count)")
+                Text(verbatim: "\(count)")
                     .uiFont(.badge, weight: expanded ? .medium : .semibold)
                     .foregroundStyle(countColor)
                     .lineLimit(1)
@@ -844,8 +861,8 @@ private struct DropTargetBadge: View {
 
     private var text: String {
         switch result {
-        case .link: "Drop to link"
-        case .choose(_, let sessions): "\(sessions.count) chats"
+        case .link: AppLocale.string("Drop to link")
+        case .choose(_, let sessions): AppLocale.string("\(sessions.count) chats")
         }
     }
 

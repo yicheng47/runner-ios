@@ -19,7 +19,7 @@ struct ChatSessionView: View {
                 SessionScreen(session: session, host: host, paneContext: paneContext, stopped: host.sessionStopped(id.local),
                               actions: actionsPage(host, title: tab.map { host.tabTitle($0) } ?? session.title),
                               menuDisabled: host.state != .connected || host.actingOnChat.contains(id.local) || host.archivingChats.contains(id.local) || host.actingOnSidebar.contains(id.local) || tab.map { host.actingOnSidebar.contains($0.id) } == true || paneContext?.isAddingPane == true,
-                              actionsIdentifier: "chat.actions", actionsLabel: "Chat actions") {
+                              actionsIdentifier: "chat.actions", actionsLabel: AppLocale.string("Chat actions")) {
                     if host.state != .unknownDevice {
                         DemoNotice(offline: !store.canAct(on: id.host), reconnecting: store.computer(id.host)?.isReconnecting == true, state: store.computer(id.host)?.state).padding(.horizontal, 16).padding(.bottom, 8)
                     }
@@ -44,7 +44,7 @@ struct ChatSessionView: View {
                     Button("Archive Chat", role: .destructive) { perform(.archive, host) }
                     Button("Cancel", role: .cancel) {}
                 } message: {
-                    Text("\(session.runtime.rawValue) is still working. Archiving stops it; restore the chat from Archived on \(host.computer.name).")
+                    Text("\(session.runtime.displayName) is still working. Archiving stops it; restore the chat from Archived on \(host.computer.name).")
                 }
                 .onAppear { store.beginViewing(id, token: viewingToken) }
                 .onChange(of: id) { oldID, newID in
@@ -69,7 +69,17 @@ struct ChatSessionView: View {
     private func actionsPage(_ host: HostStore, title: String) -> GlassMenuPage {
         let tab = paneContext?.tab ?? host.chatTab(id.local), pinned = tab?.pinned == true
         return .actions(host.sessionMenu(id.local, in: tab),
-            label: { $0 == .pin ? pinned ? "Unpin" : "Pin" : $0 == .fork && host.pendingChatPlacements[id.local] != nil ? "Retry placing fork" : $0.rawValue },
+            label: {
+                if $0 == .pin {
+                    return pinned
+                        ? AppLocale.string("Unpin")
+                        : AppLocale.string(LocalizedStringResource("sidebar.action.pin", defaultValue: "Pin", comment: "Sidebar action to pin a session"))
+                }
+                if $0 == .fork && host.pendingChatPlacements[id.local] != nil {
+                    return AppLocale.string("Retry placing fork")
+                }
+                return $0.title
+            },
             symbol: { $0 == .pin && pinned ? "pin.slash" : $0.symbol },
             enabled: { host.overviewCurrent || !$0.changesRunState },
             move: tab.map { .move(host, target: .init(kind: .tab, id: $0.id), current: $0.project) }) { action in

@@ -298,28 +298,28 @@ import UIKit
         #expect(SidebarViewMode(stored: nil) == .projects && SidebarViewMode(stored: "roles") == .roles)
     }
     @Test func computerStatusUsesLiveStateForOpenComputerAndDirectoryForOthers() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
         let suite = "SessionHostTests.\(UUID().uuidString)", defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        let account = try await MockAccount.sample(defaults: defaults), store = account.hosts
+        let account = try await MockAccount.sample(defaults: defaults, now: now), store = account.hosts
         defer { account.finish() }
-        #expect(store.computerStatus(mac) == "Online · 3 need you")
-        #expect(store.computerStatus(pc) == "Online" && !store.isOffline(pc))
+        #expect(store.computerStatus(mac, now: now) == "Online · 3 need you")
+        #expect(store.computerStatus(pc, now: now) == "Online" && !store.isOffline(pc))
         #expect(store.computer(pc)?.isRunning == false && store.computer(pc)?.overview == nil)
-        #expect(store.computerStatus(mini) == "Offline · seen 2 h ago" && store.isOffline(mini) && !store.isOffline(mac))
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(store.computerStatus(mini, now: now) == "Offline · seen 2 h ago" && store.isOffline(mini) && !store.isOffline(mac))
         func seen(_ seconds: Double) -> String { Hosts.offline(seen: ISO8601DateFormatter().string(from: now.addingTimeInterval(-seconds)), now: now) }
         #expect(seen(30) == "Offline · seen just now" && seen(300) == "Offline · seen 5 min ago" && seen(7_200) == "Offline · seen 2 h ago" && seen(3 * 86_400) == "Offline · seen 3 d ago")
         #expect(Hosts.offline(seen: nil, now: now) == "Offline" && Hosts.offline(seen: "garbage", now: now) == "Offline")
         #expect(Hosts.offline(seen: "2027-01-15T07:59:00.123Z", now: ISO8601DateFormatter().date(from: "2027-01-15T08:00:00Z")!) == "Offline · seen just now")
-        #expect(store.computerStatus(mac, counting: false) == "Online", "the computer pill leaves out the count")
-        #expect(store.computerStatus(mini, counting: false) == "Offline · seen 2 h ago")
+        #expect(store.computerStatus(mac, now: now, counting: false) == "Online", "the computer pill leaves out the count")
+        #expect(store.computerStatus(mini, now: now, counting: false) == "Offline · seen 2 h ago")
 
         // Switching to pc puts mac in directory-only status with no count.
         store.selectSessionsHost(pc)
         for _ in 0..<200 where store.computer(pc)?.state != .connected || store.computer(pc)?.overview == nil {
             try await Task.sleep(for: .milliseconds(5))
         }
-        #expect(!store.isOffline(mac) && store.computerStatus(mac) == "Online")
+        #expect(!store.isOffline(mac) && store.computerStatus(mac, now: now) == "Online")
         #expect(store.computer(mac)?.isRunning == false && store.computer(mac)?.overview == nil)
     }
     @Test func computersSplitIntoPairedAndNotPairedWithASummary() async throws {
@@ -382,26 +382,27 @@ import UIKit
         #expect(HostLatency(milliseconds: 350).tier == .verySlow && HostLatency(milliseconds: 350).label == "350ms" && HostLatency(milliseconds: 350).spokenLabel == "350 ms")
         #expect(HostLatency(milliseconds: 640).tier == .verySlow && HostLatency(milliseconds: 640).label == "640ms")
 
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
         let suite = "SessionLatencyTierTests.\(UUID().uuidString)", defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        let account = try await MockAccount.sample(defaults: defaults), store = account.hosts
+        let account = try await MockAccount.sample(defaults: defaults, now: now), store = account.hosts
         defer { account.finish() }
 
         #expect(store.computerLatency(mac) == nil && store.computerLatency(pc) == nil && store.computerLatency(mini) == nil)
-        #expect(store.computerPillStatus(mac) == ComputerPillStatus(text: "Online"))
+        #expect(store.computerPillStatus(mac, now: now) == ComputerPillStatus(text: "Online"))
         #expect(store.computerPillAccessibilityValue(mac) == "")
         #expect(store.computerPillAccessibilityValue(pc) == "")
 
         await account.connection(mac).event(.latency(42))
         #expect(store.computer(mac)?.latencyMs == 42)
         #expect(store.computerLatency(mac) == HostLatency(milliseconds: 42))
-        #expect(store.computerStatus(mac) == "Online · 3 need you", "host menu and Settings keep the status/attention subtitle untouched")
-        #expect(store.computerPillStatus(mac) == ComputerPillStatus(text: "Online · 42 ms"))
+        #expect(store.computerStatus(mac, now: now) == "Online · 3 need you", "host menu and Settings keep the status/attention subtitle untouched")
+        #expect(store.computerPillStatus(mac, now: now) == ComputerPillStatus(text: "Online · 42 ms"))
         #expect(store.computerPillAccessibilityValue(mac) == "42 ms")
 
         await account.connection(mac).event(.latency(640))
-        #expect(store.computerStatus(mac) == "Online · 3 need you")
-        #expect(store.computerPillStatus(mac) == ComputerPillStatus(text: "Online · ", highlight: HostLatency(milliseconds: 640)))
+        #expect(store.computerStatus(mac, now: now) == "Online · 3 need you")
+        #expect(store.computerPillStatus(mac, now: now) == ComputerPillStatus(text: "Online · ", highlight: HostLatency(milliseconds: 640)))
         #expect(store.computerPillAccessibilityValue(mac) == "640 ms")
 
         // Non-open computers report no latency; switching to pc shows pc's latency and clears mac's.
@@ -412,12 +413,12 @@ import UIKit
         }
         #expect(store.computerLatency(mac) == nil && store.computerPillAccessibilityValue(mac) == "")
         await account.connection(pc).event(.latency(185))
-        #expect(store.computerStatus(pc) == "Online")
-        #expect(store.computerPillStatus(pc) == ComputerPillStatus(text: "Online · ", highlight: HostLatency(milliseconds: 185)))
+        #expect(store.computerStatus(pc, now: now) == "Online")
+        #expect(store.computerPillStatus(pc, now: now) == ComputerPillStatus(text: "Online · ", highlight: HostLatency(milliseconds: 185)))
         #expect(store.computerPillAccessibilityValue(pc) == "185 ms")
 
         #expect(store.computerLatency(mini) == nil)
-        #expect(store.computerPillStatus(mini) == ComputerPillStatus(text: "Offline · seen 2 h ago"))
+        #expect(store.computerPillStatus(mini, now: now) == ComputerPillStatus(text: "Offline · seen 2 h ago"))
     }
 
     @Test func hostStoreLatencyResetsAcrossReconnectDisconnectOfflineStopAndForget() async throws {
@@ -885,12 +886,16 @@ import UIKit
         let controller = UIHostingController(rootView:
             HostDetailView(id: mac).environment(store).environment(\.dynamicTypeSize, .accessibility5)
         )
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 1400))
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousKey = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 1400)
         window.rootViewController = controller
-        window.isHidden = false
+        window.makeKeyAndVisible()
         defer {
             window.isHidden = true
             window.rootViewController = nil
+            previousKey?.makeKey()
         }
         func priorityScroll(in view: UIView) -> UIScrollView? {
             if let scroll = view as? UIScrollView, scroll.contentSize.width > scroll.bounds.width + 1 { return scroll }

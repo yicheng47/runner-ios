@@ -58,7 +58,11 @@ struct MissionView: View {
             Button("Cancel", role: .cancel) {}
             Button("Rename") { perform(.rename, host) }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .confirmationDialog(host.runningSlots(id.local) == 1 ? "Stop the running slot?" : "Stop all \(host.runningSlots(id.local)) running slots?", isPresented: $confirmingStop, titleVisibility: .visible) {
+        .confirmationDialog(
+            AppLocale.string("Stop all \(host.runningSlots(id.local)) running slots?"),
+            isPresented: $confirmingStop,
+            titleVisibility: .visible
+        ) {
             Button("Stop all", role: .destructive) { perform(.stopAll, host) }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -100,7 +104,7 @@ struct MissionView: View {
         let archiving = host.archivingMissions.contains(id.local)
         let dimmed = state.dimmed || archiving
         return HStack(spacing: 4) {
-            GlassCircleButton(symbol: "chevron.left", label: "Back", identifier: "mission.back") { dismiss() }
+            GlassCircleButton(symbol: "chevron.left", label: AppLocale.string("Back"), identifier: "mission.back") { dismiss() }
             Button { toggle(.views) } label: {
                 HStack(spacing: 6) {
                     if let slot {
@@ -122,7 +126,7 @@ struct MissionView: View {
                         } else if state.pendingAskCount >= 2 {
                             PendingAskCountPill(count: state.pendingAskCount)
                         } else if state.pendingAskCount == 1 {
-                            StatusGlyph(kind: .approval, size: .large, label: "1 pending question")
+                            StatusGlyph(kind: .approval, size: .large, label: AppLocale.string("\(state.pendingAskCount) pending questions"))
                         } else {
                             if state.otherNeedsYou { Circle().fill(Palette.warning).frame(width: 7, height: 7) }
                             if let glyph = state.glyph { StatusGlyph(kind: glyph, size: .large, label: glyph.rollupAccessibilityLabel) }
@@ -130,9 +134,15 @@ struct MissionView: View {
                     }
                 }
             }.buttonStyle(.plain).frame(maxWidth: .infinity).accessibilityLabel("Views, \(mission.title), \(state.viewName)")
-                .accessibilityValue(archiving ? "Archiving" : state.accessibilityState + (state.otherNeedsYou ? ", another view needs you" : "")).accessibilityIdentifier("mission.views")
+                .accessibilityValue(
+                    archiving
+                        ? AppLocale.string("Archiving")
+                        : state.otherNeedsYou
+                            ? AppLocale.string("\(state.accessibilityState), another view needs you")
+                            : state.accessibilityState
+                ).accessibilityIdentifier("mission.views")
             let actionsDisabled = !store.canAct(on: id.host) || host.actingOnMission.contains(id.local) || archiving
-            GlassCircleButton(symbol: "ellipsis", label: "Mission actions", identifier: "mission.actions") { toggle(.actions) }
+            GlassCircleButton(symbol: "ellipsis", label: AppLocale.string("Mission actions"), identifier: "mission.actions") { toggle(.actions) }
                 .disabled(actionsDisabled)
                 .opacity(actions.isEmpty ? 0 : actionsDisabled ? 0.45 : 1).allowsHitTesting(!actions.isEmpty).accessibilityHidden(actions.isEmpty)
         }.padding(.horizontal, 12).frame(minHeight: 50).uiTextCappedAtLarge()
@@ -171,11 +181,11 @@ struct MissionView: View {
                 trailing: Self.viewItemTrailing(for: row, selectedSlot: selectedSlot),
                 height: 52, titleWeight: .semibold, titleColor: row.slot.map { Palette.hue($0.handle) }, symbolSize: 16) { select(row.slot?.id) }
         }
-        return GlassMenuPage(title: mission.title, titleLabel: "MISSION", groups: [Array(items.prefix(1)), Array(items.dropFirst())], width: 300, groupTitles: [1: "Agents"])
+        return GlassMenuPage(title: mission.title, titleLabel: AppLocale.string("MISSION"), groups: [Array(items.prefix(1)), Array(items.dropFirst())], width: 300, groupTitles: [1: AppLocale.string("Agents")])
     }
     private func recipientsPage(_ mission: DemoMission) -> GlassMenuPage {
         GlassMenuPage(groups: [
-            [GlassMenuItem(id: "mission.recipient.crew", leading: .symbol("person.2"), title: "Crew", trailing: composer.recipient == nil ? .check : .none) { composer.recipient = nil }],
+            [GlassMenuItem(id: "mission.recipient.crew", leading: .symbol("person.2"), title: AppLocale.string("Crew"), trailing: composer.recipient == nil ? .check : .none) { composer.recipient = nil }],
             mission.slots.map { slot in
                 GlassMenuItem(id: "mission.recipient.\(slot.handle)", leading: .avatar(slot.handle), title: "@\(slot.handle)", trailing: composer.recipient == slot.id ? .check : .none, titleColor: Palette.hue(slot.handle)) { composer.recipient = slot.id }
             }
@@ -194,16 +204,19 @@ struct MissionView: View {
         let groups = host.missionMenu(missionID, session: session).map { group in
             group.map { action in
                 let pinned = host.missionPinned(missionID)
+                let handle = mission.slots.first { $0.id == selectedSlot }?.handle ?? ""
                 let title: String = switch action {
-                case .rename: "Rename"
-                case .pin: pinned ? "Unpin" : "Pin"
-                case .linkMission: "Link to chat…"
+                case .rename: AppLocale.string("Rename")
+                case .pin: pinned
+                    ? AppLocale.string("Unpin")
+                    : AppLocale.string(LocalizedStringResource("sidebar.action.pin", defaultValue: "Pin", comment: "Sidebar action to pin a session"))
+                case .linkMission: AppLocale.string("Link to chat…")
                 case .unlinkMission: host.unlinkMissionLabel(missionID)
-                case .archive: "Archive"
-                case .stopAll: "Stop all"
-                case .resumeAll: "Resume all"
-                case .stop: "Stop @\(mission.slots.first { $0.id == selectedSlot }?.handle ?? "")"
-                case .resume: "Resume @\(mission.slots.first { $0.id == selectedSlot }?.handle ?? "")"
+                case .archive: AppLocale.string("Archive")
+                case .stopAll: AppLocale.string("Stop all")
+                case .resumeAll: AppLocale.string("Resume all")
+                case .stop: AppLocale.string("Stop @\(handle)")
+                case .resume: AppLocale.string("Resume @\(handle)")
                 }
                 let symbol: String = switch action {
                 case .rename: "pencil"
@@ -284,9 +297,12 @@ private struct MissionFeedJumpRequest: Equatable {
     let targetID: FeedID
 }
 
-private enum MissionFeedStyle {
-    static func senderName(_ sender: String?, neutral: String = "Agent") -> String {
-        sender.map { $0 == "you" ? "you" : "@" + $0 } ?? neutral
+enum MissionFeedStyle {
+    static func senderName(_ sender: String?, neutral: String? = nil) -> String {
+        if let sender {
+            return sender == "you" ? AppLocale.string("you") : "@" + sender
+        }
+        return neutral ?? AppLocale.string("Agent")
     }
     // Your messages use the desktop's human seed.
     static func avatarSeed(_ sender: String) -> String { sender == "you" ? "human" : sender }
@@ -301,7 +317,7 @@ private enum MissionFeedStyle {
     }
     static func outcomeDetail(sender: String?, reason: String) -> String {
         let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
-        let prefix = sender.map { $0 == "you" ? "you" : "@" + $0 }
+        let prefix = sender.map { $0 == "you" ? AppLocale.string("you") : "@" + $0 }
         switch (prefix, trimmed.isEmpty) {
         case (let name?, false): return "\(name) · \(trimmed)"
         case (let name?, true): return name
@@ -491,9 +507,9 @@ private struct MissionFeedSection: View {
                 } else if missionStopped {
                     StoppedChatOverlayView(
                         state: .card(host.missionResumeButton(mission.id.local, gridReady: feedGrid != nil)),
-                        title: "Mission stopped",
-                        detail: "Every agent is stopped, but the feed and event log are kept. Resume all to pick up where the crew left off.",
-                        resumeLabel: "Resume all",
+                        title: AppLocale.string("Mission stopped"),
+                        detail: AppLocale.string("Every agent is stopped, but the feed and event log are kept. Resume all to pick up where the crew left off."),
+                        resumeLabel: AppLocale.string("Resume all"),
                         identifier: "mission",
                         scrimColor: Palette.background,
                         resume: onResumeAll
@@ -1970,7 +1986,12 @@ private struct MissionPendingQuestionsHeader: View {
     private func previewLine(for question: PendingMissionQuestion) -> some View {
         let sender = MissionFeedStyle.senderName(question.sender)
         let prompt = MissionFeedStyle.previewText(question.prompt)
-        return Text("\(Text(sender).fontWeight(.semibold).foregroundStyle(MissionFeedStyle.senderColor(question.sender))) \(Text(verbatim: prompt).foregroundStyle(Palette.text))")
+        var senderText = AttributedString(sender)
+        senderText.inlinePresentationIntent = .stronglyEmphasized
+        senderText.foregroundColor = MissionFeedStyle.senderColor(question.sender)
+        var promptText = AttributedString(" " + prompt)
+        promptText.foregroundColor = Palette.text
+        return Text(senderText + promptText)
             .uiFont(.meta)
             .lineLimit(1)
             .truncationMode(.tail)
@@ -1999,8 +2020,9 @@ private struct MissionPendingQuestionsHeader: View {
         warningStroke: Color
     ) -> some View {
         let arrow = jumpArrowSymbol(for: question)
+        let badgeCount = question.isOffPage ? 2 : 1
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
+            PendingBarControlsLayout(badgeCount: badgeCount, itemSpacing: 6, groupSpacing: 6, rowSpacing: 6) {
                 HStack(spacing: 6) {
                     TemplateIcon(name: "StatusHand", size: 14, color: Palette.warning)
                         .accessibilityHidden(true)
@@ -2013,83 +2035,79 @@ private struct MissionPendingQuestionsHeader: View {
                         .padding(.vertical, 2)
                         .background(Palette.panel, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(warningStroke, lineWidth: 1))
-                    if question.isOffPage {
-                        Text("Earlier page")
-                            .uiFont(.badge, weight: .medium)
-                            .foregroundStyle(Palette.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Palette.panel, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(Palette.line, lineWidth: 1))
-                    }
                 }
-                Spacer(minLength: 4)
-                HStack(spacing: 6) {
-                    if total >= 2 {
-                        HStack(spacing: 4) {
-                            Button {
-                                barState.step(by: -1, in: pendingQuestions, visibleAsks: visibleAsks)
-                            } label: {
-                                Image(systemName: "chevron.left")
-                                    .uiScaledFont(11, weight: .semibold, relativeTo: .caption)
-                                    .foregroundStyle(Palette.secondary)
-                                    .frame(minWidth: 18, minHeight: 18)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Previous pending question")
-                            .accessibilityIdentifier("mission.askPrev")
-
-                            Text("\(index + 1)/\(total)")
-                                .uiFont(.badge, weight: .semibold)
-                                .monospacedDigit()
-                                .foregroundStyle(Palette.text)
-                                .fixedSize()
-
-                            Button {
-                                barState.step(by: 1, in: pendingQuestions, visibleAsks: visibleAsks)
-                            } label: {
-                                Image(systemName: "chevron.right")
-                                    .uiScaledFont(11, weight: .semibold, relativeTo: .caption)
-                                    .foregroundStyle(Palette.secondary)
-                                    .frame(minWidth: 18, minHeight: 18)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Next pending question")
-                            .accessibilityIdentifier("mission.askNext")
-                        }
+                if question.isOffPage {
+                    Text("Earlier page")
+                        .uiFont(.badge, weight: .medium)
+                        .foregroundStyle(Palette.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                         .padding(.horizontal, 6)
-                        .padding(.vertical, 4)
-                        .background(Palette.panel, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Palette.lineStrong, lineWidth: 1))
-                    }
-
-                    if question.isOffPage {
+                        .padding(.vertical, 2)
+                        .background(Palette.panel, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(Palette.line, lineWidth: 1))
+                }
+                if total >= 2 {
+                    HStack(spacing: 4) {
                         Button {
-                            barState.toggleReview(for: question)
+                            barState.step(by: -1, in: pendingQuestions, visibleAsks: visibleAsks)
                         } label: {
-                            HStack(spacing: 4) {
-                                Text(isReviewing ? "Hide" : "Review")
-                                    .uiFont(.badge, weight: .semibold)
-                                Image(systemName: isReviewing ? "chevron.up" : "chevron.down")
-                                    .uiScaledFont(11, weight: .semibold, relativeTo: .caption)
-                            }
-                            .foregroundStyle(warningForeground)
-                            .fixedSize()
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Palette.panel, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(warningStroke, lineWidth: 1))
+                            Image(systemName: "chevron.left")
+                                .uiScaledFont(11, weight: .semibold, relativeTo: .caption)
+                                .foregroundStyle(Palette.secondary)
+                                .frame(minWidth: 18, minHeight: 18)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(isReviewing ? "Hide earlier question" : "Review earlier question")
-                        .accessibilityIdentifier("mission.askReview")
-                    } else if let feedID = question.feedEventID {
-                        jumpButton(arrow: arrow, warningStroke: warningStroke) { onJump(feedID) }
+                        .accessibilityLabel("Previous pending question")
+                        .accessibilityIdentifier("mission.askPrev")
+
+                        Text(verbatim: "\(index + 1)/\(total)")
+                            .uiFont(.badge, weight: .semibold)
+                            .monospacedDigit()
+                            .foregroundStyle(Palette.text)
+                            .fixedSize()
+
+                        Button {
+                            barState.step(by: 1, in: pendingQuestions, visibleAsks: visibleAsks)
+                        } label: {
+                            Image(systemName: "chevron.right")
+                                .uiScaledFont(11, weight: .semibold, relativeTo: .caption)
+                                .foregroundStyle(Palette.secondary)
+                                .frame(minWidth: 18, minHeight: 18)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Next pending question")
+                        .accessibilityIdentifier("mission.askNext")
                     }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                    .background(Palette.panel, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Palette.lineStrong, lineWidth: 1))
+                }
+                if question.isOffPage {
+                    Button {
+                        barState.toggleReview(for: question)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(isReviewing ? AppLocale.string("Hide") : AppLocale.string("Review"))
+                                .uiFont(.badge, weight: .semibold)
+                            Image(systemName: isReviewing ? "chevron.up" : "chevron.down")
+                                .uiScaledFont(11, weight: .semibold, relativeTo: .caption)
+                        }
+                        .foregroundStyle(warningForeground)
+                        .fixedSize()
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Palette.panel, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(warningStroke, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isReviewing ? AppLocale.string("Hide earlier question") : AppLocale.string("Review earlier question"))
+                    .accessibilityIdentifier("mission.askReview")
+                } else if let feedID = question.feedEventID {
+                    jumpButton(arrow: arrow, warningStroke: warningStroke) { onJump(feedID) }
                 }
             }
 
@@ -2120,7 +2138,7 @@ private struct MissionPendingQuestionsHeader: View {
 
     private func inlineReviewSheet(for question: PendingMissionQuestion) -> some View {
         let enabled = canActOnMission && !host.isMutatingQuestion(question.question.local)
-        let metaText = question.time.map { "→ you · \($0)" } ?? "→ you"
+        let metaText = question.time.map { AppLocale.string("→ you · \($0)") } ?? AppLocale.string("→ you")
         let sheetContent = VStack(alignment: .leading, spacing: 10) {
             MissionMarkdownView(document: MissionMarkdown(question.prompt), isQuestion: true)
             if !question.choices.isEmpty && supportsAnswer {
@@ -2130,7 +2148,7 @@ private struct MissionPendingQuestionsHeader: View {
                         Button {
                             Task { _ = await store.answer(question.question, choice: choice) }
                         } label: {
-                            Text(choice)
+                            Text(verbatim: choice)
                                 .uiFont(.subbody, weight: primary ? .semibold : .medium)
                                 .multilineTextAlignment(.center)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -2200,7 +2218,7 @@ private struct MissionPendingQuestionsHeader: View {
                             HStack(spacing: 4) {
                                 Image(systemName: "xmark")
                                     .uiScaledFont(11, weight: .semibold, relativeTo: .caption)
-                                Text("Dismiss")
+                                Text(AppLocale.string(LocalizedStringResource("mission.question.dismiss", defaultValue: "Dismiss", comment: "Action to dismiss a pending mission question without sending a reply")))
                                     .uiFont(.badge, weight: .medium)
                             }
                             .foregroundStyle(Palette.secondary)
@@ -2343,7 +2361,7 @@ private struct MissionFeedMessageRow: View, Equatable {
         if let recipientHandle {
             FeedHeaderLayout(itemSpacing: 6, trailingSpacing: 8, lineSpacing: 2) {
                 senderLabel
-                Text("→ @\(recipientHandle)")
+                Text(verbatim: "→ @\(recipientHandle)")
                     .uiFont(.meta)
                     .foregroundStyle(Palette.secondary)
                 if !event.time.isEmpty {
@@ -2465,15 +2483,15 @@ private struct MissionFeedAskHistoryRow: View, Equatable {
     private var statusInfo: (symbol: String, label: String, identifier: String) {
         switch outcome {
         case .answered:
-            ("arrowshape.turn.up.left", "Answered", "mission.askAnswered")
+            ("arrowshape.turn.up.left", AppLocale.string("Answered"), "mission.askAnswered")
         case .dismissed:
-            ("minus.circle", "Dismissed by you", "mission.askDismissed")
+            ("minus.circle", AppLocale.string("Dismissed by you"), "mission.askDismissed")
         case .withdrawn:
-            ("arrow.uturn.backward", "Withdrawn", "mission.askWithdrawn")
+            ("arrow.uturn.backward", AppLocale.string("Withdrawn"), "mission.askWithdrawn")
         case .replaced:
-            ("arrow.left.arrow.right", "Replaced", "mission.askReplaced")
+            ("arrow.left.arrow.right", AppLocale.string("Replaced"), "mission.askReplaced")
         case .unknown:
-            ("questionmark.circle", "Resolved", "mission.askResolved")
+            ("questionmark.circle", AppLocale.string("Resolved"), "mission.askResolved")
         }
     }
 
@@ -2533,7 +2551,7 @@ private struct MissionFeedAskHistoryRow: View, Equatable {
                     .fixedSize(horizontal: false, vertical: true)
             }
         case .dismissed:
-            let askerName = MissionFeedStyle.senderName(event.sender, neutral: "the agent")
+            let askerName = MissionFeedStyle.senderName(event.sender, neutral: AppLocale.string("the agent"))
             Text("No reply sent to \(askerName).")
                 .uiFont(.meta)
                 .foregroundStyle(Palette.secondary)
@@ -2543,7 +2561,7 @@ private struct MissionFeedAskHistoryRow: View, Equatable {
                 Button {
                     Task { _ = await store.reopenQuestion(ask.question, in: missionID) }
                 } label: {
-                    secondaryPill(symbol: "arrow.uturn.backward", label: "Reopen")
+                    secondaryPill(symbol: "arrow.uturn.backward", label: AppLocale.string("Reopen"))
                 }
                 .buttonStyle(.plain)
                 .disabled(mutating)
@@ -2571,7 +2589,7 @@ private struct MissionFeedAskHistoryRow: View, Equatable {
                 Button {
                     onJumpToReplacement(targetID)
                 } label: {
-                    secondaryPill(symbol: "arrow.down", label: "View new question")
+                    secondaryPill(symbol: "arrow.down", label: AppLocale.string("View new question"))
                 }
                 .buttonStyle(.plain)
                 .padding(.top, 2)
@@ -2650,7 +2668,7 @@ private struct MissionFeedAskRow: View, Equatable {
             HStack(spacing: 4) {
                 Image(systemName: "xmark")
                     .uiScaledFont(11, weight: .semibold, relativeTo: .caption)
-                Text("Dismiss")
+                Text(AppLocale.string(LocalizedStringResource("mission.question.dismiss", defaultValue: "Dismiss", comment: "Action to dismiss a pending mission question without sending a reply")))
                     .uiFont(.badge, weight: .medium)
             }
             .foregroundStyle(Palette.secondary)
@@ -2695,7 +2713,7 @@ private struct MissionFeedAskRow: View, Equatable {
                 content
             }
             if let answer = ask.answer {
-                Text("Answered: " + answer).uiFont(.meta).foregroundStyle(Palette.muted)
+                Text("Answered: \(answer)").uiFont(.meta).foregroundStyle(Palette.muted)
             }
         }
         .padding(14)
@@ -2711,7 +2729,7 @@ private struct MissionFeedAskRow: View, Equatable {
                 let chosen = !ask.open && choice == ask.answerChoice
                 let primary = index == 0 && !chosen
                 Button { Task { _ = await store.answer(ask.question, choice: choice) } } label: {
-                    Text(choice).uiFont(.subbody, weight: .semibold).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                    Text(verbatim: choice).uiFont(.subbody, weight: .semibold).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, minHeight: choiceMinHeight).padding(.horizontal, 12).padding(.vertical, 8)
                         .foregroundStyle(chosen ? Palette.accent : primary ? Palette.accentInk : Palette.text)
                         .background(primary ? Palette.accent : Palette.panel, in: RoundedRectangle(cornerRadius: 12))
@@ -2728,6 +2746,7 @@ private struct MissionFeedAskRow: View, Equatable {
 }
 
 private struct MissionComposerBar: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let mission: DemoMission
     let host: HostStore
     let store: Hosts
@@ -2745,7 +2764,7 @@ private struct MissionComposerBar: View {
         let question = composer.freeQuestion(in: store, mission: id)
         let recipient = mission.slots.first { $0.id == composer.recipient }
         let answerer = mission.slots.first { $0.id == question?.slotID }
-        let answerLabel = answerer.map { "Answer @" + $0.handle } ?? "Answer"
+        let answerLabel = answerer.map { AppLocale.string("Answer @\($0.handle)") } ?? AppLocale.string("Answer")
         let canAct = store.canAct(on: id.host)
         let stopped = host.missionStopped(id.local)
         let archiving = host.archivingMissions.contains(id.local)
@@ -2755,62 +2774,239 @@ private struct MissionComposerBar: View {
             set: { if question == nil { composer.message = $0 } else { composer.answer = $0 } }
         )
         let isEmpty = text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let stacked = dynamicTypeSize.isAccessibilitySize
+        let resolvedSendSize: CGFloat = stacked ? 44 : sendButtonSize
+        let resolvedRecipientHeight: CGFloat = stacked ? 44 : recipientPillMinHeight
+        let placeholder = archiving ? AppLocale.string("Archiving mission…")
+            : stopped ? AppLocale.string("Resume to message the crew")
+            : question != nil ? AppLocale.string("Your answer")
+            : recipient.map { AppLocale.string("Message @\($0.handle)") } ?? AppLocale.string("Message the crew")
 
-        HStack(spacing: 8) {
-            Button(action: onOpenRecipients) {
-                HStack(spacing: 4) {
-                    Text(question != nil ? answerLabel : recipient.map { "@" + $0.handle } ?? "Crew").uiFont(.sender, weight: .semibold).lineLimit(1)
-                    if question == nil { Image(systemName: "chevron.down").uiScaledFont(9, weight: .semibold, relativeTo: .caption) }
-                }.foregroundStyle(question != nil ? Palette.warning : recipient == nil ? Palette.text : Palette.accent)
-                    .padding(.horizontal, 12).padding(.vertical, 6).frame(minHeight: recipientPillMinHeight)
-                    .background(question != nil ? Palette.warnTint : recipient == nil ? Palette.raised : Palette.accentTint, in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .disabled(!canAct || question != nil || host.posting.contains(id.local) || host.actingOnMission.contains(id.local) || archiving)
-            .accessibilityLabel(question != nil ? answerLabel : "Select message recipient")
-            .accessibilityIdentifier("mission.recipient")
-
-            TextField(
-                archiving ? "Archiving mission…" : stopped ? "Resume to message the crew" : question != nil ? "Your answer" : recipient.map { "Message @" + $0.handle } ?? "Message the crew",
-                text: text,
-                axis: .vertical
-            )
-            .uiFont(.body)
-            .lineLimit(1...4)
-            .focused(composing)
-            .disabled((!canAct && !composing.wrappedValue) || archiving)
-            .accessibilityLabel(question == nil ? "Crew message" : "Your answer")
-            .accessibilityIdentifier("mission.message")
-
-            Button {
-                let previousLastID = host.feedProjection(for: id.local).events.last?.id
-                Task {
-                    let sent = await composer.submit(in: store, mission: id)
-                    guard sent else { return }
-                    composing.wrappedValue = false
-                    let echoAlreadyArrived = MissionFeedScrollPlanner.hasHumanEcho(
-                        in: host.feedProjection(for: id.local).events,
-                        after: previousLastID
-                    )
-                    onConfirmedSend(echoAlreadyArrived)
+        let recipientButton = Button(action: onOpenRecipients) {
+            HStack(spacing: 4) {
+                Text(question != nil ? answerLabel : recipient.map { "@" + $0.handle } ?? AppLocale.string("Crew"))
+                    .uiFont(.sender, weight: .semibold)
+                    .lineLimit(1)
+                if question == nil {
+                    Image(systemName: "chevron.down")
+                        .uiScaledFont(9, weight: .semibold, relativeTo: .caption)
                 }
-            } label: {
-                Image(systemName: "arrow.up")
-                    .uiScaledFont(18, weight: .semibold)
-                    .foregroundStyle(isEmpty ? Palette.muted : Palette.accentInk)
-                    .frame(width: sendButtonSize, height: sendButtonSize)
-                    .background(isEmpty ? Palette.raised : tint, in: Circle())
             }
-            .buttonStyle(.plain)
-            .disabled(!composer.canSend(in: store, mission: id))
-            .accessibilityLabel(question == nil ? "Post message" : "Send answer")
-            .accessibilityIdentifier("mission.send")
+            .foregroundStyle(question != nil ? Palette.warning : recipient == nil ? Palette.text : Palette.accent)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .frame(minHeight: resolvedRecipientHeight)
+            .background(question != nil ? Palette.warnTint : recipient == nil ? Palette.raised : Palette.accentTint, in: Capsule())
         }
-        .padding(6)
-        .frame(minHeight: composerMinHeight)
-        .glass(in: Capsule())
+        .buttonStyle(.plain)
+        .disabled(!canAct || question != nil || host.posting.contains(id.local) || host.actingOnMission.contains(id.local) || archiving)
+        .accessibilityLabel(question != nil ? answerLabel : AppLocale.string("Select message recipient"))
+        .accessibilityIdentifier("mission.recipient")
+
+        let inputField = TextField(
+            stacked ? "" : placeholder,
+            text: text,
+            axis: .vertical
+        )
+        .uiFont(.body)
+        .lineLimit(1...4)
+        .focused(composing)
+        .disabled((!canAct && !composing.wrappedValue) || archiving)
+        .accessibilityLabel(question == nil ? AppLocale.string("Crew message") : AppLocale.string("Your answer"))
+        .accessibilityIdentifier("mission.message")
+
+        let sendButton = Button {
+            let previousLastID = host.feedProjection(for: id.local).events.last?.id
+            Task {
+                let sent = await composer.submit(in: store, mission: id)
+                guard sent else { return }
+                composing.wrappedValue = false
+                let echoAlreadyArrived = MissionFeedScrollPlanner.hasHumanEcho(
+                    in: host.feedProjection(for: id.local).events,
+                    after: previousLastID
+                )
+                onConfirmedSend(echoAlreadyArrived)
+            }
+        } label: {
+            Group {
+                if stacked {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 20, weight: .semibold))
+                } else {
+                    Image(systemName: "arrow.up")
+                        .uiScaledFont(18, weight: .semibold)
+                }
+            }
+            .foregroundStyle(isEmpty ? Palette.muted : Palette.accentInk)
+            .frame(width: resolvedSendSize, height: resolvedSendSize)
+            .background(isEmpty ? Palette.raised : tint, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!composer.canSend(in: store, mission: id))
+        .accessibilityLabel(question == nil ? AppLocale.string("Post message") : AppLocale.string("Send answer"))
+        .accessibilityIdentifier("mission.send")
+
+        Group {
+            if stacked {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        recipientButton
+                            .layoutPriority(1)
+                        Spacer(minLength: 8)
+                        sendButton
+                            .layoutPriority(2)
+                    }
+                    ZStack(alignment: .topLeading) {
+                        if text.wrappedValue.isEmpty {
+                            Text(placeholder)
+                                .font(.caption2)
+                                .foregroundStyle(Palette.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                        inputField
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if canAct && !archiving { composing.wrappedValue = true }
+                    }
+                    .padding(.horizontal, 6)
+                }
+                .uiTextCappedAtLarge()
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .glass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            } else {
+                HStack(spacing: 8) {
+                    recipientButton
+                    inputField
+                    sendButton
+                }
+                .padding(6)
+                .frame(minHeight: composerMinHeight)
+                .glass(in: Capsule())
+            }
+        }
         .disabled(stopped || archiving)
         .opacity(stopped || archiving ? 0.45 : 1)
+    }
+}
+
+/// Lays out pending-bar badges and controls on one line (trailing controls right-aligned) when they fit,
+/// or flow-wraps them onto additional rows so Jump/Review controls stay inside narrow viewports at large text sizes.
+private struct PendingBarControlsLayout: Layout {
+    let badgeCount: Int
+    let itemSpacing: CGFloat
+    let groupSpacing: CGFloat
+    let rowSpacing: CGFloat
+
+    private struct Row {
+        var indices: [Int] = []
+        var sizes: [CGSize] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func computeRows(maxWidth: CGFloat?, subviews: Subviews) -> (singleLine: Bool, rows: [Row]) {
+        guard !subviews.isEmpty else { return (true, []) }
+        let ideals = subviews.map { subview -> CGSize in
+            let ideal = subview.sizeThatFits(.unspecified)
+            guard let maxWidth, ideal.width > maxWidth else { return ideal }
+            return subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+        }
+        let splitIndex = min(max(badgeCount, 0), subviews.count)
+        let hasSplit = splitIndex > 0 && splitIndex < subviews.count
+        let singleLineWidth = ideals.reduce(CGFloat.zero) { $0 + $1.width }
+            + CGFloat(max(subviews.count - 1, 0)) * itemSpacing
+            + (hasSplit ? max(0, groupSpacing - itemSpacing) : 0)
+
+        if maxWidth == nil || singleLineWidth <= maxWidth! + 0.01 {
+            let row = Row(
+                indices: Array(subviews.indices),
+                sizes: ideals,
+                width: singleLineWidth,
+                height: ideals.map(\.height).max() ?? 0
+            )
+            return (true, [row])
+        }
+
+        let limit = max(0, maxWidth!)
+        var rows: [Row] = []
+        var current = Row()
+        for (index, size) in ideals.enumerated() {
+            let addition = current.indices.isEmpty ? size.width : itemSpacing + size.width
+            if !current.indices.isEmpty && current.width + addition > limit + 0.01 {
+                rows.append(current)
+                current = Row()
+            }
+            let step = current.indices.isEmpty ? size.width : itemSpacing + size.width
+            current.indices.append(index)
+            current.sizes.append(size)
+            current.width += step
+            current.height = max(current.height, size.height)
+        }
+        if !current.indices.isEmpty {
+            rows.append(current)
+        }
+        return (false, rows)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let result = computeRows(maxWidth: proposal.width, subviews: subviews)
+        let totalHeight = result.rows.reduce(CGFloat.zero) { $0 + $1.height }
+            + CGFloat(max(result.rows.count - 1, 0)) * rowSpacing
+        let width = proposal.width ?? (result.rows.map(\.width).max() ?? 0)
+        return CGSize(width: width, height: totalHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let result = computeRows(maxWidth: bounds.width, subviews: subviews)
+        guard !result.rows.isEmpty else { return }
+
+        if result.singleLine, let row = result.rows.first {
+            let splitIndex = min(max(badgeCount, 0), subviews.count)
+            let midY = bounds.minY + row.height / 2
+            var leftX = bounds.minX
+            for idx in 0..<splitIndex {
+                let size = row.sizes[idx]
+                subviews[idx].place(
+                    at: CGPoint(x: leftX, y: midY),
+                    anchor: .leading,
+                    proposal: ProposedViewSize(width: size.width, height: size.height)
+                )
+                leftX += size.width + itemSpacing
+            }
+            var rightX = bounds.maxX
+            for idx in stride(from: subviews.count - 1, through: splitIndex, by: -1) {
+                let size = row.sizes[idx]
+                subviews[idx].place(
+                    at: CGPoint(x: rightX, y: midY),
+                    anchor: .trailing,
+                    proposal: ProposedViewSize(width: size.width, height: size.height)
+                )
+                rightX -= size.width + itemSpacing
+            }
+            return
+        }
+
+        var y = bounds.minY
+        for row in result.rows {
+            var x = bounds.minX
+            let midY = y + row.height / 2
+            for (offset, index) in row.indices.enumerated() {
+                let size = row.sizes[offset]
+                subviews[index].place(
+                    at: CGPoint(x: x, y: midY),
+                    anchor: .leading,
+                    proposal: ProposedViewSize(width: size.width, height: size.height)
+                )
+                x += size.width + itemSpacing
+            }
+            y += row.height + rowSpacing
+        }
     }
 }
 

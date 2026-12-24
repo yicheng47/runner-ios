@@ -52,7 +52,7 @@ final class AccountStore: NSObject, ASWebAuthenticationPresentationContextProvid
                 var interval = max(1, value.interval)
                 while !Task.isCancelled, token == generation {
                     try await sleep(interval)
-                    guard let deadline, Date() < deadline else { finish("This code expired. Start sign-in again."); return }
+                    guard let deadline, Date() < deadline else { finish(AppLocale.string("This code expired. Start sign-in again.")); return }
                     do {
                         let result = try await service.poll(value.deviceCode)
                         guard !Task.isCancelled, token == generation else { return }
@@ -60,7 +60,7 @@ final class AccountStore: NSObject, ASWebAuthenticationPresentationContextProvid
                         case "ENROLLMENT_STATE_APPROVED":
                             guard let credential = result.credential, !credential.isEmpty,
                                   let clientId = result.clientId, let relayUrl = result.relayUrl, service.acceptsRelayURL(relayUrl), let account = result.account else {
-                                throw ServiceFailure(code: "invalid_argument", message: "Hub returned an incomplete enrollment.")
+                                throw ServiceFailure(code: "invalid_argument", message: AppLocale.string("Hub returned an incomplete enrollment."))
                             }
                             let previousCredential = self.credential
                             let identity = DeviceIdentity(clientId: clientId, relayUrl: relayUrl, account: account)
@@ -78,8 +78,8 @@ final class AccountStore: NSObject, ASWebAuthenticationPresentationContextProvid
                                 _ = revoke(previousCredential)
                             }
                             return
-                        case "ENROLLMENT_STATE_DENIED": finish("Sign-in was denied. Start again when you’re ready."); return
-                        case "ENROLLMENT_STATE_EXPIRED": finish("This code expired. Start sign-in again."); return
+                        case "ENROLLMENT_STATE_DENIED": finish(AppLocale.string("Sign-in was denied. Start again when you’re ready.")); return
+                        case "ENROLLMENT_STATE_EXPIRED": finish(AppLocale.string("This code expired. Start sign-in again.")); return
                         default: break
                         }
                     } catch let error as ServiceFailure {
@@ -95,7 +95,7 @@ final class AccountStore: NSObject, ASWebAuthenticationPresentationContextProvid
     func openPage() {
         guard let url = enrollment?.verificationUriComplete else { return }
         guard url.scheme == service.origin.scheme, url.host == service.origin.host, url.port == service.origin.port else {
-            message = "Hub returned a sign-in link outside this service."; return
+            message = AppLocale.string("Hub returned a sign-in link outside this service."); return
         }
         guard presentWebSession else { return }
         web?.cancel()
@@ -103,7 +103,7 @@ final class AccountStore: NSObject, ASWebAuthenticationPresentationContextProvid
         session.prefersEphemeralWebBrowserSession = true
         session.presentationContextProvider = self
         web = session
-        if !session.start() { message = "The sign-in page couldn’t open. Try again or approve on another device." }
+        if !session.start() { message = AppLocale.string("The sign-in page couldn’t open. Try again or approve on another device.") }
     }
     func cancel() { generation += 1; polling?.cancel(); polling = nil; finish(nil); showingSignIn = false }
     private func finish(_ text: String?) {
@@ -126,7 +126,7 @@ final class AccountStore: NSObject, ASWebAuthenticationPresentationContextProvid
                 try keychain.deleteDeviceCredential()
             } catch {
                 if let previousQueue { try? keychain.savePendingSignOuts(previousQueue) }
-                signOutMessage = "Couldn’t remove the device credential. Try signing out again."
+                signOutMessage = AppLocale.string("Couldn’t remove the device credential. Try signing out again.")
                 return .failed
             }
         }

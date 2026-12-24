@@ -26,17 +26,17 @@ enum RouteKind: String, Codable, Equatable, Hashable, Sendable, CaseIterable, Id
 
     var shortLabel: String {
         switch self {
-        case .lan: "LAN"
+        case .lan: AppLocale.string("LAN")
         case .tailscale: "Tailscale"
-        case .relay: "Relay"
+        case .relay: AppLocale.string("Relay")
         }
     }
 
     var title: String {
         switch self {
-        case .lan: "Local network"
+        case .lan: AppLocale.string("Local network")
         case .tailscale: "Tailscale"
-        case .relay: "Runner relay"
+        case .relay: AppLocale.string("Runner relay")
         }
     }
 }
@@ -105,8 +105,8 @@ struct DirectEndpoint: Codable, Equatable, Hashable, Sendable {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return route == .tailscale
-                ? "Enter a MagicDNS hostname or Tailscale IP."
-                : "Enter a local IP address or hostname."
+                ? AppLocale.string("Enter a MagicDNS hostname or Tailscale IP.")
+                : AppLocale.string("Enter a local IP address or hostname.")
         }
         if trimmed.contains("://")
             || trimmed.contains("/")
@@ -117,8 +117,8 @@ struct DirectEndpoint: Codable, Equatable, Hashable, Sendable {
             || trimmed.contains("@")
             || trimmed.utf8.contains(where: { $0 <= 0x20 || $0 == 0x7f }) {
             return route == .tailscale
-                ? "Enter a MagicDNS hostname or Tailscale IP without a scheme or spaces."
-                : "Enter a host IP address or hostname without a scheme or spaces."
+                ? AppLocale.string("Enter a MagicDNS hostname or Tailscale IP without a scheme or spaces.")
+                : AppLocale.string("Enter a host IP address or hostname without a scheme or spaces.")
         }
         if trimmed.contains(":") {
             var ipv6 = in6_addr()
@@ -130,11 +130,11 @@ struct DirectEndpoint: Codable, Equatable, Hashable, Sendable {
                !parts[0].isEmpty,
                !parts[1].isEmpty,
                parts[1].utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }) {
-                return "Enter the address without a port; use the Port field below."
+                return AppLocale.string("Enter the address without a port; use the Port field below.")
             }
             return route == .tailscale
-                ? "Enter a valid MagicDNS hostname or Tailscale IP."
-                : "Enter a valid IPv4 address, IPv6 address, or hostname."
+                ? AppLocale.string("Enter a valid MagicDNS hostname or Tailscale IP.")
+                : AppLocale.string("Enter a valid IPv4 address, IPv6 address, or hostname.")
         }
         var ipv4 = in_addr()
         if !trimmed.utf8.contains(0), inet_pton(AF_INET, trimmed, &ipv4) == 1 {
@@ -147,8 +147,8 @@ struct DirectEndpoint: Codable, Equatable, Hashable, Sendable {
               !host.hasSuffix(".")
         else {
             return route == .tailscale
-                ? "Enter a valid MagicDNS hostname or Tailscale IP."
-                : "Enter a valid IPv4 address, IPv6 address, or hostname."
+                ? AppLocale.string("Enter a valid MagicDNS hostname or Tailscale IP.")
+                : AppLocale.string("Enter a valid IPv4 address, IPv6 address, or hostname.")
         }
         let labels = host.split(separator: ".", omittingEmptySubsequences: false)
         for label in labels {
@@ -164,14 +164,14 @@ struct DirectEndpoint: Codable, Equatable, Hashable, Sendable {
                   })
             else {
                 return route == .tailscale
-                    ? "Enter a valid MagicDNS hostname or Tailscale IP."
-                    : "Enter a valid IPv4 address, IPv6 address, or hostname."
+                    ? AppLocale.string("Enter a valid MagicDNS hostname or Tailscale IP.")
+                    : AppLocale.string("Enter a valid IPv4 address, IPv6 address, or hostname.")
             }
         }
         if let last = labels.last, last.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }) {
             return route == .tailscale
-                ? "Enter a valid MagicDNS hostname or Tailscale IP."
-                : "Enter a valid IPv4 address, IPv6 address, or hostname."
+                ? AppLocale.string("Enter a valid MagicDNS hostname or Tailscale IP.")
+                : AppLocale.string("Enter a valid IPv4 address, IPv6 address, or hostname.")
         }
         return nil
     }
@@ -208,6 +208,14 @@ struct RouteUpdate: Equatable, Sendable {
             case new = "New"
             case updated = "Updated"
             case unchanged = "Unchanged"
+
+            var title: String {
+                switch self {
+                case .new: AppLocale.string(LocalizedStringResource("route.update.new", defaultValue: "New", comment: "Badge for a newly added route"))
+                case .updated: AppLocale.string("Updated")
+                case .unchanged: AppLocale.string("Unchanged")
+                }
+            }
         }
 
         let route: RouteKind
@@ -225,6 +233,15 @@ struct RouteUpdate: Equatable, Sendable {
         case disabled = "Disabled"
         case signIn = "Sign in"
         case unavailable = "Unavailable"
+
+        var title: String {
+            switch self {
+            case .active: AppLocale.string(LocalizedStringResource("route.relay.active", defaultValue: "Active", comment: "Relay route is active"))
+            case .disabled: AppLocale.string("Disabled")
+            case .signIn: AppLocale.string("Sign in")
+            case .unavailable: AppLocale.string("Unavailable")
+            }
+        }
     }
 
     let id: HostID
@@ -317,15 +334,15 @@ enum RoutePolicyError: Error, Equatable, Sendable, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .notPaired:
-            "Computer is not paired."
+            AppLocale.string("Computer is not paired.")
         case .directRouteOnly:
-            "Only direct routes can have a manual address."
+            AppLocale.string("Only direct routes can have a manual address.")
         case .invalidAddress(let message):
             message
         case .invalidPort:
-            "Port must be between 1 and 65535."
+            AppLocale.string("Port must be between 1 and 65535.")
         case .staleReview:
-            "This computer’s routes changed. Review the link again."
+            AppLocale.string("This computer’s routes changed. Review the link again.")
         }
     }
 }
@@ -479,7 +496,7 @@ struct LocalComputerDirectory: Codable, Equatable, Sendable {
     mutating func apply(_ update: RouteUpdate) throws {
         guard var entry = computers[update.id.rawValue] else { throw RoutePolicyError.notPaired }
         for change in update.changes {
-            guard change.endpoint.isValid else { throw RoutePolicyError.invalidAddress("Invalid direct address.") }
+            guard change.endpoint.isValid else { throw RoutePolicyError.invalidAddress(AppLocale.string("Invalid direct address.")) }
             let learned = LearnedEndpoint(endpoint: change.endpoint)
             switch change.route {
             case .lan: entry.lan = learned

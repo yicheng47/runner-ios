@@ -46,6 +46,7 @@ extension KeychainStore {
     init(
         _ computers: [Computer],
         defaults: UserDefaults? = nil,
+        now: Date = Date(),
         connection: (Computer) -> MockConnection = { MockConnection(overview: $0.overview, feeds: $0.feeds, features: $0.features) },
         pathUpdates: (@Sendable () -> AsyncStream<NetworkPathSnapshot>)? = nil,
         directRouteProbe: @escaping @Sendable (DirectEndpoint, RouteKind, PairedComputer?) async -> DirectProbeResult = stubDirectProbe
@@ -65,10 +66,10 @@ extension KeychainStore {
                 fingerprint: fingerprint,
                 online: computer.online
             )
-            if !computer.online { info.lastSeenAt = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-2 * 3600)) }
+            if !computer.online { info.lastSeenAt = ISO8601DateFormatter().string(from: now.addingTimeInterval(-2 * 3600)) }
             directory.append(info)
             table[fingerprint] = connection(computer)
-            if computer.paired { try keychain.saveComputer(PairedComputer(privateKey: Data(repeating: 1, count: 32), publicKey: publicKey, name: computer.name, pairedAt: Date())) }
+            if computer.paired { try keychain.saveComputer(PairedComputer(privateKey: Data(repeating: 1, count: 32), publicKey: publicKey, name: computer.name, pairedAt: now)) }
         }
         MockDirectory.serve(directory, at: name)
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [MockDirectory.self]
@@ -113,13 +114,13 @@ extension KeychainStore {
     }
 
     /// The sample account: a MacBook, a Windows PC, an offline Mac mini, and a Mac Studio that's signed in but not paired.
-    static func sample(defaults: UserDefaults? = nil) async throws -> MockAccount {
+    static func sample(defaults: UserDefaults? = nil, now: Date = Date()) async throws -> MockAccount {
         let account = try await MockAccount([
             .init(id: MockData.mac, name: "MacBook Pro", overview: MockData.overview(for: MockData.mac), feeds: MockData.feeds(for: MockData.mac)),
             .init(id: MockData.pc, name: "DEMO-PC", platform: "windows", overview: MockData.overview(for: MockData.pc)),
             .init(id: MockData.mini, name: "Mac mini", online: false, overview: MockData.overview(for: MockData.mini), feeds: MockData.feeds(for: MockData.mini)),
             .init(id: MockData.studio, name: "Mac Studio", paired: false),
-        ], defaults: defaults).start()
+        ], defaults: defaults, now: now).start()
         let expected: Int = if let openID = account.hosts.openSessionsHost,
                                account.hosts.computer(openID)?.computer.online == true {
             MockData.overview(for: openID).sessions.count

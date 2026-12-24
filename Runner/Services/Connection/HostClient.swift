@@ -2296,7 +2296,7 @@ actor HostClient: CompanionConnection {
         let id = nextID; nextID += 1
         let message = make(id), token = generation
         guard features.contains(message.requestName) else {
-            continuation.finish(throwing: ServiceFailure(code: "unknownRequest", message: "The computer does not serve \(message.requestName)."))
+            continuation.finish(throwing: ServiceFailure(code: "unknownRequest", message: AppLocale.string("The computer does not serve \(message.requestName).")))
             return result
         }
         pending[id] = continuation
@@ -2311,7 +2311,7 @@ actor HostClient: CompanionConnection {
 
     private func expire(_ id: UInt64, generation token: UInt64) {
         guard generation == token, pending[id] != nil else { return }
-        finish(id, .failure(ServiceFailure(code: "timeout", message: "The computer didn’t answer in time.")))
+        finish(id, .failure(ServiceFailure(code: "timeout", message: AppLocale.string("The computer didn’t answer in time."))))
     }
 
     private func retire(_ failure: RouteFailure = RouteFailure(state: .reconnecting), token: UInt64? = nil, waitForWriter: Bool = true) async {
@@ -2357,7 +2357,7 @@ actor HostClient: CompanionConnection {
         let staleProbes = activeRouteProbeWaiters
         activeRouteProbeWaiters = [:]
         for waiter in staleProbes.values {
-            waiter.resolve(.unreachable("Couldn’t verify Runner relay connection."))
+            waiter.resolve(.unreachable(AppLocale.string("Couldn’t verify Runner relay connection.")))
         }
         echoLogDeadline?.cancel(); echoLogDeadline = nil; echo = EchoLatency()
         endDetachFlush()
@@ -2502,7 +2502,7 @@ actor HostClient: CompanionConnection {
             do {
                 try enqueue(.ping(.init(id: pingID)))
             } catch {
-                return .unreachable("Couldn’t verify Runner relay connection.")
+                return .unreachable(AppLocale.string("Couldn’t verify Runner relay connection."))
             }
             let sentAt = ContinuousClock.now
             let waiter = ActiveRouteProbeWaiter(sentAt: sentAt)
@@ -2518,7 +2518,7 @@ actor HostClient: CompanionConnection {
                     waiter.attach(deadline: deadline)
                 }
             } onCancel: {
-                waiter.resolve(.unreachable("Verification cancelled."))
+                waiter.resolve(.unreachable(AppLocale.string("Verification cancelled.")))
                 Task { [weak self] in
                     await self?.removeActiveRouteProbe(pingID)
                 }
@@ -2545,21 +2545,23 @@ actor HostClient: CompanionConnection {
             holder.cancel()
         }
         if Task.isCancelled {
-            return .unreachable("Verification cancelled.")
+            return .unreachable(AppLocale.string("Verification cancelled."))
         }
         let elapsed = Self.milliseconds(from: start, to: .now)
         if alive {
             return .reachable(milliseconds: elapsed)
         }
         if elapsed >= Int(effectiveTimeout * 900) {
-            return .unreachable("Timed out reaching Runner relay after \(Int(ceil(effectiveTimeout))) s.")
+            let seconds = Int(ceil(effectiveTimeout))
+            return .timedOut(AppLocale.string("Timed out reaching Runner relay after \(seconds) s."))
         }
-        return .unreachable("Couldn’t verify Runner relay connection.")
+        return .unreachable(AppLocale.string("Couldn’t verify Runner relay connection."))
     }
 
     private func expireActiveRouteProbe(_ pingID: UInt64, timeout: Double) {
         guard let waiter = activeRouteProbeWaiters.removeValue(forKey: pingID) else { return }
-        waiter.resolve(.unreachable("Timed out reaching Runner relay after \(Int(ceil(timeout))) s."))
+        let seconds = Int(ceil(timeout))
+        waiter.resolve(.timedOut(AppLocale.string("Timed out reaching Runner relay after \(seconds) s.")))
     }
 
     private func removeActiveRouteProbe(_ pingID: UInt64) {

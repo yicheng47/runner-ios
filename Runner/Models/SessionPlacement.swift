@@ -63,9 +63,9 @@ struct SessionPlacementFailure: LocalizedError {
     var errorDescription: String? {
         switch placement.kind {
         case .newTab:
-            "The session started but could not be placed in Sessions. \(message) Retry places the same session."
+            AppLocale.string("The session started but could not be placed in Sessions. \(message) Retry places the same session.")
         case .split:
-            "The session started but could not be added to this tab. \(message) Retry places the same session."
+            AppLocale.string("The session started but could not be added to this tab. \(message) Retry places the same session.")
         }
     }
 }

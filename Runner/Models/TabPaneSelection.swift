@@ -35,7 +35,7 @@ struct TabPaneSelection {
     }
     func tabTitle(_ tab: Companion.Tab) -> String {
         if !tab.name.isEmpty { return tab.name }
-        return tabPaneIDs(tab).first.flatMap { overview?.sessions[$0]?.title } ?? "Tab"
+        return tabPaneIDs(tab).first.flatMap { overview?.sessions[$0]?.title } ?? AppLocale.string(LocalizedStringResource("workspace.tab", defaultValue: "Tab", comment: "Fallback title for an unnamed workspace tab"))
     }
     func hasPaneMenu(_ tab: Companion.Tab) -> Bool {
         let ids = tabPaneIDs(tab)
@@ -84,24 +84,24 @@ struct TabPaneSelection {
         }.map(\.session)
     }
     func paneState(_ session: String) -> String {
-        if archivingChats.contains(session) { return "Archiving" }
+        if archivingChats.contains(session) { return AppLocale.string("Archiving") }
         return switch statusGlyph(forSession: session) {
-        case .error: "Error"
-        case .stopped: "Stopped"
-        case .approval, .answer, .needsYou: "Needs you"
-        case .unread: "Finished"
-        case .working: "Working"
-        case .interrupted: "Interrupted"
-        case .idle, nil: "Idle"
+        case .error: AppLocale.string("Error")
+        case .stopped: AppLocale.string("Stopped")
+        case .approval, .answer, .needsYou: AppLocale.string("Needs you")
+        case .unread: AppLocale.string("Finished")
+        case .working: AppLocale.string("Working")
+        case .interrupted: AppLocale.string("Interrupted")
+        case .idle, nil: AppLocale.string("Idle")
         }
     }
     func paneIndicator(_ session: String, selected: String) -> TabPaneIndicator {
         session == selected ? .selected : .status(statusGlyph(forSession: session) ?? (sessionStopped(session) ? .stopped : .idle))
     }
     func paneAccessibilityValue(_ tab: Companion.Tab, selected: String, paneIndex: Int, paneCount: Int) -> String {
-        let state = archivingChats.contains(selected) ? "Archiving" : headerGlyph(selected)?.accessibilityLabel
-        let position = "\(paneIndex + 1) of \(paneCount) pane\(paneCount == 1 ? "" : "s")"
-        let another = anotherPaneNeedsYou(tab, selected: selected) ? "another pane needs you" : nil
+        let state = archivingChats.contains(selected) ? AppLocale.string("Archiving") : headerGlyph(selected)?.accessibilityLabel
+        let position = AppLocale.string(LocalizedStringResource("pane.position", defaultValue: "\(paneIndex + 1) of \(paneCount) panes", comment: "Spoken pane index and count"))
+        let another = anotherPaneNeedsYou(tab, selected: selected) ? AppLocale.string("another pane needs you") : nil
         return [state, position, another].compactMap(\.self).joined(separator: ", ")
     }
     func anotherPaneNeedsYou(_ tab: Companion.Tab, selected: String) -> Bool {

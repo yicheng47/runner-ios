@@ -135,7 +135,7 @@ private struct MissionCodeBlock: View {
                     UIPasteboard.general.string = source
                     copied = true
                     copyCount += 1
-                    UIAccessibility.post(notification: .announcement, argument: "Copied")
+                    UIAccessibility.post(notification: .announcement, argument: AppLocale.string("Copied"))
                 } label: {
                     ZStack(alignment: .trailing) {
                         HStack(spacing: 5) { Image(systemName: "doc.on.doc"); Text("Copy") }

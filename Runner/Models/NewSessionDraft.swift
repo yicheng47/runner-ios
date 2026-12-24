@@ -364,7 +364,7 @@ enum NewSessionPickerCatalog {
     }
 
     static func selectedAgentLabel(runtime: String, in catalog: Companion.Catalog) -> String {
-        guard !runtime.isEmpty else { return "Choose an agent" }
+        guard !runtime.isEmpty else { return AppLocale.string("Choose an agent") }
         return agentOptions(selectedRuntime: runtime, in: catalog).first(where: { $0.name == runtime })?.label
             ?? TeamCatalog.runtimeLabel(runtime, in: nil)
     }
@@ -375,7 +375,7 @@ enum NewSessionPickerCatalog {
     }
 
     static func modelOptions(runtime: String, in catalog: Companion.Catalog?) -> [ChoiceOption] {
-        var options = [ChoiceOption(value: "", label: "Default")]
+        var options = [ChoiceOption(value: "", label: AppLocale.string("Default"))]
         guard !runtime.isEmpty,
               let activeRuntime = catalog?.runtimes.first(where: { $0.name == runtime })
         else { return options }
@@ -394,7 +394,7 @@ enum NewSessionPickerCatalog {
         if let option = modelOptions(runtime: runtime, in: catalog).first(where: { $0.value == model }) {
             return option.label
         }
-        return TeamCatalog.nonEmpty(model) ?? "Default"
+        return TeamCatalog.nonEmpty(model) ?? AppLocale.string("Default")
     }
 
     static func effortOptions(runtime: String, model: String, in catalog: Companion.Catalog?) -> [ChoiceOption] {
@@ -427,14 +427,14 @@ enum NewSessionPickerCatalog {
     static func effortMenuOptions(runtime: String, model: String, in catalog: Companion.Catalog?) -> [ChoiceOption] {
         let options = effortOptions(runtime: runtime, model: model, in: catalog)
         guard !options.isEmpty else { return [] }
-        return [ChoiceOption(value: "", label: "Default")] + options
+        return [ChoiceOption(value: "", label: AppLocale.string("Default"))] + options
     }
 
     static func selectedEffortLabel(runtime: String, model: String, effort: String, in catalog: Companion.Catalog?) -> String {
         if let option = effortMenuOptions(runtime: runtime, model: model, in: catalog).first(where: { $0.value == effort }) {
             return option.label
         }
-        return TeamCatalog.effortDetailLabel(effort, runtime: runtime, in: nil) ?? "Default"
+        return TeamCatalog.effortDetailLabel(effort, runtime: runtime, in: nil) ?? AppLocale.string("Default")
     }
 
     static func speedOptions(runtime: String, in catalog: Companion.Catalog?) -> [ChoiceOption] {
@@ -452,14 +452,14 @@ enum NewSessionPickerCatalog {
     static func speedMenuOptions(runtime: String, in catalog: Companion.Catalog?) -> [ChoiceOption] {
         let options = speedOptions(runtime: runtime, in: catalog)
         guard !options.isEmpty else { return [] }
-        return [ChoiceOption(value: "", label: "Default")] + options
+        return [ChoiceOption(value: "", label: AppLocale.string("Default"))] + options
     }
 
     static func selectedSpeedLabel(runtime: String, speed: String, in catalog: Companion.Catalog?) -> String {
         if let option = speedMenuOptions(runtime: runtime, in: catalog).first(where: { $0.value == speed }) {
             return option.label
         }
-        return TeamCatalog.speedDetailLabel(speed) ?? "Default"
+        return TeamCatalog.speedDetailLabel(speed) ?? AppLocale.string("Default")
     }
 
     static func cleanHandle(_ handle: String) -> String {
@@ -603,7 +603,7 @@ enum NewSessionPickerCatalog {
     static func crewSlotsSummary(_ slots: [Companion.CatalogSlot]) -> String {
         slots.map { slot in
             let handle = cleanHandle(slot.handle)
-            return slot.lead ? "@\(handle) (lead)" : "@\(handle)"
+            return slot.lead ? AppLocale.string("@\(handle) (lead)") : "@\(handle)"
         }.joined(separator: " · ")
     }
 

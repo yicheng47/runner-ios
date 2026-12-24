@@ -14,17 +14,17 @@ struct FontSettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SettingsSection(title: "Built in", detail: true)
+            SettingsSection(title: AppLocale.string("Built in"), detail: true)
             Panel(cornerRadius: 14) {
                 fontRow(
                     title: TerminalPreferences.defaultFontFamily,
-                    detail: "The desktop’s default",
+                    detail: AppLocale.string("The desktop’s default"),
                     installed: true
                 )
             }
 
             if !entries.isEmpty {
-                SettingsSection(title: "On this iPhone", detail: true)
+                SettingsSection(title: AppLocale.string("On this iPhone"), detail: true)
                 Panel(cornerRadius: 14) {
                     ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                         if index > 0 { SettingsSeparator() }
@@ -57,7 +57,7 @@ struct FontSettingsView: View {
             }
             .padding(.top, 12)
 
-            SettingsNote(text: "Nerd Font icons work with every font.")
+            SettingsNote(text: AppLocale.string("Nerd Font icons work with every font."))
         }
         .sheet(isPresented: $showingPicker) {
             MonospaceFontPicker(preferredScheme: store.appearance.mode.preferredScheme) { family in

@@ -20,23 +20,23 @@ enum ConnectionState: Equatable, Sendable {
     case disconnected, connecting, connected, reconnecting, paused, localNetworkDenied, offline, unknownDevice, noPin, pinLocked, wrongPin, busy, badHandshake, keyMismatch, unsupportedVersion, signedOut, notFound, tooManyChannels
     var message: String {
         switch self {
-        case .connected: "Connected"
-        case .connecting: "Connecting…"
-        case .reconnecting: "Reconnecting"
-        case .paused: "Remote access is paused on this computer."
-        case .localNetworkDenied: "Local network access is off for Runner. Allow it in iOS Settings to connect over Wi-Fi."
-        case .offline, .disconnected: "Can’t reach the computer"
-        case .unknownDevice: "This computer no longer recognizes this iPhone"
-        case .noPin: "Pairing isn’t active on this computer."
-        case .pinLocked: "Pairing is locked on this computer."
-        case .wrongPin: "Pairing credentials were rejected."
-        case .busy: "This computer is busy. Try again."
-        case .badHandshake: "The encrypted connection couldn’t be verified. Check the computer’s fingerprint."
-        case .keyMismatch: "This computer’s identity didn’t match."
-        case .unsupportedVersion: "Update Runner on this computer to connect."
-        case .signedOut: "This iPhone was removed from the account. Sign in again."
-        case .notFound: "This computer is no longer on the account."
-        case .tooManyChannels: "The account’s 32 connections are in use. Close another connection and try again."
+        case .connected: AppLocale.string("Connected")
+        case .connecting: AppLocale.string("Connecting…")
+        case .reconnecting: AppLocale.string("Reconnecting")
+        case .paused: AppLocale.string("Remote access is paused on this computer.")
+        case .localNetworkDenied: AppLocale.string("Local network access is off for Runner. Allow it in iOS Settings to connect over Wi-Fi.")
+        case .offline, .disconnected: AppLocale.string("Can’t reach the computer")
+        case .unknownDevice: AppLocale.string("This computer no longer recognizes this iPhone")
+        case .noPin: AppLocale.string("Pairing isn’t active on this computer.")
+        case .pinLocked: AppLocale.string("Pairing is locked on this computer.")
+        case .wrongPin: AppLocale.string("Pairing credentials were rejected.")
+        case .busy: AppLocale.string("This computer is busy. Try again.")
+        case .badHandshake: AppLocale.string("The encrypted connection couldn’t be verified. Check the computer’s fingerprint.")
+        case .keyMismatch: AppLocale.string("This computer’s identity didn’t match.")
+        case .unsupportedVersion: AppLocale.string("Update Runner on this computer to connect.")
+        case .signedOut: AppLocale.string("This iPhone was removed from the account. Sign in again.")
+        case .notFound: AppLocale.string("This computer is no longer on the account.")
+        case .tooManyChannels: AppLocale.string("The account’s 32 connections are in use. Close another connection and try again.")
         }
     }
     var retries: Bool { self == .reconnecting || self == .busy || self == .tooManyChannels }
@@ -275,27 +275,29 @@ actor RelayRoute: ChannelRoute {
             await route.shutdown()
             switch failure.state {
             case .offline:
-                return .unreachable("Computer is offline on Runner relay.")
+                return .unreachable(AppLocale.string("Computer is offline on Runner relay."))
             case .signedOut:
-                return .unreachable("Sign in to your Runner account to use Runner relay.")
+                return .unreachable(AppLocale.string("Sign in to your Runner account to use Runner relay."))
             case .notFound:
-                return .unreachable("This computer is no longer on this Runner account.")
+                return .unreachable(AppLocale.string("This computer is no longer on this Runner account."))
             case .tooManyChannels:
                 return .unreachable(ConnectionState.tooManyChannels.message)
             default:
                 let elapsed = HostClient.milliseconds(from: start, to: .now)
                 if elapsed >= Int(timeout * 900) {
-                    return .unreachable("Timed out reaching Runner relay after \(Int(timeout)) s.")
+                    let seconds = Int(timeout)
+                    return .timedOut(AppLocale.string("Timed out reaching Runner relay after \(seconds) s."))
                 }
-                return .unreachable("Couldn’t reach this computer over Runner relay.")
+                return .unreachable(AppLocale.string("Couldn’t reach this computer over Runner relay."))
             }
         } catch {
             await route.shutdown()
             let elapsed = HostClient.milliseconds(from: start, to: .now)
             if elapsed >= Int(timeout * 900) {
-                return .unreachable("Timed out reaching Runner relay after \(Int(timeout)) s.")
+                let seconds = Int(timeout)
+                return .timedOut(AppLocale.string("Timed out reaching Runner relay after \(seconds) s."))
             }
-            return .unreachable("Couldn’t reach this computer over Runner relay.")
+            return .unreachable(AppLocale.string("Couldn’t reach this computer over Runner relay."))
         }
     }
 }

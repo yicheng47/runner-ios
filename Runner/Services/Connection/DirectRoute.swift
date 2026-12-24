@@ -8,9 +8,11 @@ enum DirectProbeResult: Equatable, Sendable {
     case localNetworkDenied
     case identityMismatch
     case rejected(String)
+    case timedOut(String)
     case unreachable(String)
 
     var isTimedOut: Bool {
+        if case .timedOut = self { return true }
         if case .unreachable(let message) = self {
             return message.localizedCaseInsensitiveContains("timed out")
         }
@@ -26,7 +28,7 @@ enum DirectProbeResult: Equatable, Sendable {
         case .unknownDevice:
             return .rejected(ConnectionState.unknownDevice.message)
         case .noPin, .pinLocked, .wrongPin:
-            return .rejected("The computer rejected the verification probe.")
+            return .rejected(AppLocale.string("The computer rejected the verification probe."))
         }
     }
 }
@@ -350,8 +352,8 @@ actor DirectRoute: ChannelRoute {
         guard endpoint.isValid else {
             return .unreachable(
                 route == .tailscale
-                    ? "Enter a valid MagicDNS hostname or Tailscale IP and port."
-                    : "Enter a valid local IP address or hostname and port."
+                    ? AppLocale.string("Enter a valid MagicDNS hostname or Tailscale IP and port.")
+                    : AppLocale.string("Enter a valid local IP address or hostname and port.")
             )
         }
         let directRoute = DirectRoute(endpoint: endpoint)
@@ -413,12 +415,13 @@ actor DirectRoute: ChannelRoute {
             await self.close()
             let elapsed = HostClient.milliseconds(from: start, to: .now)
             if elapsed >= Int(resolvedTimeout * 900) {
-                return .unreachable("Timed out after \(Int(resolvedTimeout)) s.")
+                let seconds = Int(resolvedTimeout)
+                return .timedOut(AppLocale.string("Timed out after \(seconds) s."))
             }
             return .unreachable(
                 route == .tailscale
-                    ? "Unreachable over Tailscale. Make sure Tailscale is on for both devices."
-                    : "Unreachable on the local network."
+                    ? AppLocale.string("Unreachable over Tailscale. Make sure Tailscale is on for both devices.")
+                    : AppLocale.string("Unreachable on the local network.")
             )
         }
     }

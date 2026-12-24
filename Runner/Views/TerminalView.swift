@@ -41,7 +41,7 @@ struct ShellTerminalView: View {
                 SessionScreen(session: session, host: host, paneContext: paneContext,
                               actions: actionsPage(host, title: tab.map { host.tabTitle($0) } ?? session.title),
                               menuDisabled: host.state != .connected || host.actingOnShell.contains(id.local) || host.actingOnSidebar.contains(id.local) || tab.map { host.actingOnSidebar.contains($0.id) } == true || paneContext?.isAddingPane == true,
-                              actionsIdentifier: "shell.actions", actionsLabel: "Terminal actions") {
+                              actionsIdentifier: "shell.actions", actionsLabel: AppLocale.string("Terminal actions")) {
                     if host.state != .unknownDevice {
                         DemoNotice(offline: !store.canAct(on: id.host), reconnecting: store.computer(id.host)?.isReconnecting == true, state: store.computer(id.host)?.state).padding(.horizontal, 16).padding(.bottom, 8)
                     }
@@ -73,7 +73,7 @@ struct ShellTerminalView: View {
     private func actionsPage(_ host: HostStore, title: String) -> GlassMenuPage {
         let tab = paneContext?.tab ?? host.shellTab(id.local), pinned = tab?.pinned == true
         return .actions(host.sessionMenu(id.local, in: tab),
-            label: { $0 == .pin && pinned ? "Unpin" : $0.rawValue },
+            label: { $0 == .pin && pinned ? AppLocale.string("Unpin") : $0.title },
             symbol: { $0 == .pin && pinned ? "pin.slash" : $0.symbol },
             move: tab.map { .move(host, target: .init(kind: .tab, id: $0.id), current: $0.project) }) { action in
             switch action {
@@ -180,7 +180,7 @@ private struct TerminalPaneBody: View {
         VStack(spacing: 0) {
             if isRevoked {
                 RevokedDeviceCard(
-                    name: store.host(session.id.host)?.name ?? "this computer",
+                    name: store.host(session.id.host)?.name ?? AppLocale.string("this computer"),
                     pinEligibility: store.revokedPinEligibility(for: session.id.host),
                     compactCopy: true,
                     onPairQR: { store.presentPairing(target: session.id.host) },
@@ -295,7 +295,7 @@ private struct TerminalPaneBody: View {
         } else if let onResume, let host = store.computer(session.id.host), let mission = session.missionID, stoppedAgent {
             StoppedChatOverlayView(
                 state: .card(host.missionResumeButton(mission.local, session: session.id.local)),
-                title: "@\(host.mission(mission.local)?.members.first { $0.session == session.id.local }?.handle ?? session.title) stopped",
+                title: AppLocale.string("@\(host.mission(mission.local)?.members.first { $0.session == session.id.local }?.handle ?? session.title) stopped"),
                 scrimColor: scrim,
                 resume: onResume
             )
@@ -325,7 +325,7 @@ private struct TerminalPaneBody: View {
     }
 
     @ViewBuilder private func terminalState(_ service: TerminalSession) -> some View {
-        let name = store.host(session.id.host)?.name ?? "the computer"
+        let name = store.host(session.id.host)?.name ?? AppLocale.string("the computer")
         if service.state == .reconnecting || service.state == .connecting {
             Label("Reconnecting to \(name). Anything typed until then is dropped.", systemImage: "arrow.trianglehead.2.clockwise")
                 .uiFont(.subbody).foregroundStyle(Palette.warning).padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Palette.warning.opacity(0.1))
@@ -337,16 +337,16 @@ private struct TerminalPaneBody: View {
         } else if !isRevoked, service.state != .connected || ((service.canTakeControl || (service.closed && !stoppedAgent)) && !isArchiving) {
             VStack(alignment: .leading, spacing: 12) {
                 Text(
-                    service.state == .paused ? "Remote access is paused on \(name)"
-                    : service.state != .connected ? "Can’t reach \(name)"
-                    : service.closed ? "This terminal has closed"
-                    : "\(name) took this terminal back"
+                    service.state == .paused ? AppLocale.string("Remote access is paused on \(name)")
+                    : service.state != .connected ? AppLocale.string("Can’t reach \(name)")
+                    : service.closed ? AppLocale.string("This terminal has closed")
+                    : AppLocale.string("\(name) took this terminal back")
                 ).uiFont(.headline)
                 if !service.closed {
                     Text(
-                        service.state == .paused ? "Turn Remote access back on in \(name)’s Settings to resume."
-                        : service.state != .connected ? "Its agents keep running there, and this screen picks up where it is when you reconnect."
-                        : "It’s sized for that screen, and typing here is off."
+                        service.state == .paused ? AppLocale.string("Turn Remote access back on in \(name)’s Settings to resume.")
+                        : service.state != .connected ? AppLocale.string("Its agents keep running there, and this screen picks up where it is when you reconnect.")
+                        : AppLocale.string("It’s sized for that screen, and typing here is off.")
                     ).uiFont(.subbody).foregroundStyle(Palette.secondary)
                 }
                 if service.canTakeControl {

@@ -210,27 +210,27 @@ enum PairingFailure: Equatable, Sendable {
     func pinMessage(for name: String) -> String {
         switch self {
         case .wrongPin:
-            "Incorrect PIN. \(name) locks PIN entry after five wrong attempts."
+            AppLocale.string("Incorrect PIN. \(name) locks PIN entry after five wrong attempts.")
         case .keyMismatch:
-            "The computer’s identity didn’t match the account listing."
+            AppLocale.string("The computer’s identity didn’t match the account listing.")
         case .offline:
-            "\(name) is offline. Make sure Runner is open and online, then try again."
+            AppLocale.string("\(name) is offline. Make sure Runner is open and online, then try again.")
         case .notSignedIn:
-            "Sign in to your Runner account to pair with a PIN."
+            AppLocale.string("Sign in to your Runner account to pair with a PIN.")
         case .wrongAccount:
-            "\(name) is no longer on this account."
+            AppLocale.string("\(name) is no longer on this account.")
         case .alreadyPaired:
-            "\(name) is already paired. Forget it in Settings → Computers before pairing again."
+            AppLocale.string("\(name) is already paired. Forget it in Settings → Computers before pairing again.")
         case .saveFailed(let rollbackFailed):
             rollbackFailed
-                ? "This iPhone couldn’t finish saving or revert the pairing keys. Check Settings → Computers, then try again."
-                : "This iPhone couldn’t save the pairing locally. Try again."
+                ? AppLocale.string("This iPhone couldn’t finish saving or revert the pairing keys. Check Settings → Computers, then try again.")
+                : AppLocale.string("This iPhone couldn’t save the pairing locally. Try again.")
         case .connection(.reconnecting), .connection(.connecting), .connection(.disconnected):
-            "Couldn’t reach \(name) over Runner relay. Enter the PIN again."
+            AppLocale.string("Couldn’t reach \(name) over Runner relay. Enter the PIN again.")
         case .connection(let state):
             state.message
         default:
-            "Couldn’t pair with \(name). Enter the PIN again."
+            AppLocale.string("Couldn’t pair with \(name). Enter the PIN again.")
         }
     }
 
@@ -239,15 +239,15 @@ enum PairingFailure: Equatable, Sendable {
         switch state {
         case .reconnecting, .connecting, .disconnected:
             if hasTailscale && !hasLAN && !hasRelay {
-                return "Turn on Tailscale in the Tailscale iOS app and make sure this iPhone and \(name) are signed in to the same tailnet."
+                return AppLocale.string("Turn on Tailscale in the Tailscale iOS app and make sure this iPhone and \(name) are signed in to the same tailnet.")
             }
             if hasLAN && !hasTailscale && !hasRelay {
-                return "Couldn’t reach \(name) on the local network. Make sure both devices are on the same Wi-Fi, then try again."
+                return AppLocale.string("Couldn’t reach \(name) on the local network. Make sure both devices are on the same Wi-Fi, then try again.")
             }
             if hasRelay && !hasLAN && !hasTailscale {
-                return "Couldn’t reach \(name) over Runner relay. Make sure Runner is open, then try again."
+                return AppLocale.string("Couldn’t reach \(name) over Runner relay. Make sure Runner is open, then try again.")
             }
-            return "Couldn’t reach \(name). Make sure Runner is open and try again."
+            return AppLocale.string("Couldn’t reach \(name). Make sure Runner is open and try again.")
         default:
             return state.message
         }
@@ -570,7 +570,7 @@ final class Hosts {
             let id = HostID(rawValue: host.computer.id)
             var values = overview.projects.map { DemoProject(id: ProjectID(host: id, local: $0.id), name: $0.name) }
             if overview.tabs.contains(where: { $0.project == nil }) || overview.missions.contains(where: { $0.project == nil }) {
-                values.append(DemoProject(id: ProjectID(host: id, local: "__ungrouped"), name: "Recents"))
+                values.append(DemoProject(id: ProjectID(host: id, local: "__ungrouped"), name: AppLocale.string("Recents")))
             }
             return values
         }
@@ -598,7 +598,7 @@ final class Hosts {
                 let isWorkingOrStarting = value.status.effective == .working || value.status.effective == .starting || host.isStartingSession(key)
                 let state: SessionState = kind == .shell ? .shell(isWorkingOrStarting ? .working : [.stopped, .error].contains(value.status.effective) ? .stopped : .idle) : .agent(value.status.effective == .needsYou ? .needsYou : isWorkingOrStarting ? .working : [.stopped, .error].contains(value.status.effective) ? .stopped : .idle)
                 let id = SessionID(host: hostID, local: key)
-                return DemoSession(id: id, projectID: ProjectID(host: hostID, local: mission?.project ?? tab?.project ?? "__ungrouped"), missionID: mission.map { MissionID(host: hostID, local: $0.id) }, slotID: member.flatMap { member in mission.map { SlotID(host: hostID, local: $0.id + "-" + member.handle) } }, title: value.title, runtime: kind == .shell ? .shell : Runtime(key: value.runtime), avatarSeed: mission == nil ? value.chatAvatarSeed : nil, kind: kind, state: state, unread: host.isUnread(key), age: "", detail: value.reason?.effective == .approval ? "Approval needed" : value.status.effective == .working ? "Using tools" : Runtime(key: value.runtime).rawValue)
+                return DemoSession(id: id, projectID: ProjectID(host: hostID, local: mission?.project ?? tab?.project ?? "__ungrouped"), missionID: mission.map { MissionID(host: hostID, local: $0.id) }, slotID: member.flatMap { member in mission.map { SlotID(host: hostID, local: $0.id + "-" + member.handle) } }, title: value.title, runtime: kind == .shell ? .shell : Runtime(key: value.runtime), avatarSeed: mission == nil ? value.chatAvatarSeed : nil, kind: kind, state: state, unread: host.isUnread(key), age: "", detail: value.reason?.effective == .approval ? AppLocale.string("Approval needed") : value.status.effective == .working ? AppLocale.string("Using tools") : Runtime(key: value.runtime).displayName)
             }
         }
     }
@@ -655,9 +655,10 @@ final class Hosts {
         }
         guard !names.isEmpty else { return nil }
         if names.count == 1 {
-            return "\(names[0]) is no longer on this Runner account. Runner relay is unavailable."
+            return AppLocale.string("\(names[0]) is no longer on this Runner account. Runner relay is unavailable.")
         }
-        return "\(names.joined(separator: ", ")) are no longer on this Runner account. Runner relay is unavailable."
+        let joined = AppLocale.formatList(names)
+        return AppLocale.string("\(joined) are no longer on this Runner account. Runner relay is unavailable.")
     }
     func availableRoutes(for id: HostID) -> [RouteKind] {
         localDirectory.configuredRoutes(for: id.rawValue, hasUsableRelay: hasUsableRelay(for: id.rawValue))
@@ -799,8 +800,8 @@ final class Hosts {
         guard DirectEndpoint.normalizedAddress(normalized) == normalized else {
             return .invalid(.invalidAddress(
                 route == .tailscale
-                    ? "Enter a valid MagicDNS hostname or Tailscale IP."
-                    : "Enter a valid IPv4 address, IPv6 address, or hostname."
+                    ? AppLocale.string("Enter a valid MagicDNS hostname or Tailscale IP.")
+                    : AppLocale.string("Enter a valid IPv4 address, IPv6 address, or hostname.")
             ))
         }
         guard let parsedPort = DirectEndpoint.parsePort(port) else {
@@ -865,7 +866,7 @@ final class Hosts {
         }
 
         guard networkAvailable else {
-            return .verificationFailed(.unreachable("Network unavailable."))
+            return .verificationFailed(.unreachable(AppLocale.string("Network unavailable.")))
         }
 
         let key = DirectRouteKey(hostID: id, route: route)
@@ -945,7 +946,7 @@ final class Hosts {
         }
     }
     func testDirectEndpoint(_ endpoint: DirectEndpoint, route: RouteKind, for id: HostID) async -> DirectProbeResult {
-        guard networkAvailable else { return .unreachable("Network unavailable.") }
+        guard networkAvailable else { return .unreachable(AppLocale.string("Network unavailable.")) }
         guard route != .relay, let host = computer(id), host.state != .unknownDevice,
               let pairing = host.pairing else { return .identityMismatch }
         return await directProbe(endpoint, route, pairing)
@@ -955,10 +956,10 @@ final class Hosts {
     }
     func testRelayRoute(for id: HostID) async -> DirectProbeResult {
         guard let credential = account.credential else {
-            return .unreachable("Sign in to your Runner account to use Runner relay.")
+            return .unreachable(AppLocale.string("Sign in to your Runner account to use Runner relay."))
         }
         guard let host = computer(id), let relayHostID = host.computer.relayHostID else {
-            return .unreachable("This computer isn’t on this Runner account.")
+            return .unreachable(AppLocale.string("This computer isn’t on this Runner account."))
         }
         if id == openSessionsHost && host.state == .connected && host.activeRoute == .relay {
             if let activeResult = await host.probeActiveRoute(.relay) {
@@ -2595,20 +2596,23 @@ final class Hosts {
     var pairedHosts: [DemoHost] { hosts.filter { isPaired($0.id) } }
     var unpairedHosts: [DemoHost] { hosts.filter { !isPaired($0.id) } }
     var computersSummary: String {
-        if isLoadingDirectory && pairedHosts.isEmpty { return "Finding computers…" }
-        if isDirectoryUnavailable && pairedHosts.isEmpty { return "Unavailable" }
+        if isLoadingDirectory && pairedHosts.isEmpty { return AppLocale.string("Finding computers…") }
+        if isDirectoryUnavailable && pairedHosts.isEmpty { return AppLocale.string("Unavailable") }
         if account.credential == nil && !pairedHosts.isEmpty {
             let hasLAN = pairedHosts.contains { computer($0.id)?.lanEndpoint != nil }
             let hasTailscale = pairedHosts.contains { computer($0.id)?.tailscaleEndpoint != nil }
             let suffix: String = switch (hasLAN, hasTailscale) {
-            case (true, true): "LAN & Tailscale"
+            case (true, true): AppLocale.string("LAN & Tailscale")
             case (false, true): "Tailscale"
-            default: "LAN"
+            default: AppLocale.string("LAN")
             }
-            return "\(pairedHosts.count) paired · \(suffix)"
+            let pairedLabel = AppLocale.string("\(pairedHosts.count) paired")
+            return "\(pairedLabel) · \(suffix)"
         }
-        let paired = pairedHosts.count == 0 ? "None paired" : "\(pairedHosts.count) paired"
-        return unpairedHosts.isEmpty ? paired : "\(paired) · \(unpairedHosts.count) not paired"
+        let paired = pairedHosts.count == 0 ? AppLocale.string("None paired") : AppLocale.string("\(pairedHosts.count) paired")
+        guard !unpairedHosts.isEmpty else { return paired }
+        let unpaired = AppLocale.string("\(unpairedHosts.count) not paired")
+        return "\(paired) · \(unpaired)"
     }
     var needsPairing: Bool {
         pairedHosts.isEmpty && (hasLoadedDirectory || (account.credential == nil && hasSkippedFirstLaunch))
@@ -2737,17 +2741,17 @@ final class Hosts {
         return HostLatency(milliseconds: ms)
     }
     func computerPillStatus(_ id: HostID?, now: Date = Date()) -> ComputerPillStatus {
-        if isLoadingSessions { return ComputerPillStatus(text: "Connecting…") }
-        if isDirectoryUnavailable && id == nil && pairedHosts.isEmpty { return ComputerPillStatus(text: "Unavailable") }
-        guard let id else { return ComputerPillStatus(text: pairedHosts.isEmpty ? "Pair a computer to start" : "None online") }
-        guard let host = computer(id) else { return ComputerPillStatus(text: "Offline") }
-        if routesTurnedOff(for: id) { return ComputerPillStatus(text: "Turned off") }
-        if host.state == .unknownDevice { return ComputerPillStatus(text: "Revoked") }
-        if host.state == .paused { return ComputerPillStatus(text: "Paused") }
-        if host.state == .localNetworkDenied { return ComputerPillStatus(text: "Local network off") }
-        if host.isReconnecting { return ComputerPillStatus(text: "Reconnecting") }
+        if isLoadingSessions { return ComputerPillStatus(text: AppLocale.string("Connecting…")) }
+        if isDirectoryUnavailable && id == nil && pairedHosts.isEmpty { return ComputerPillStatus(text: AppLocale.string("Unavailable")) }
+        guard let id else { return ComputerPillStatus(text: pairedHosts.isEmpty ? AppLocale.string("Pair a computer to start") : AppLocale.string("None online")) }
+        guard let host = computer(id) else { return ComputerPillStatus(text: AppLocale.string("Offline")) }
+        if routesTurnedOff(for: id) { return ComputerPillStatus(text: AppLocale.string("Turned off")) }
+        if host.state == .unknownDevice { return ComputerPillStatus(text: AppLocale.string("Revoked")) }
+        if host.state == .paused { return ComputerPillStatus(text: AppLocale.string("Paused")) }
+        if host.state == .localNetworkDenied { return ComputerPillStatus(text: AppLocale.string("Local network off")) }
+        if host.isReconnecting { return ComputerPillStatus(text: AppLocale.string("Reconnecting")) }
         guard host.state == .connected else { return ComputerPillStatus(text: Self.offline(seen: host.computer.lastSeenAt, now: now)) }
-        let base = host.activeRoute?.shortLabel ?? "Online"
+        let base = host.activeRoute?.shortLabel ?? AppLocale.string("Online")
         guard let latency = computerLatency(id) else { return ComputerPillStatus(text: base) }
         switch latency.tier {
         case .normal: return ComputerPillStatus(text: "\(base) · \(latency.label)")
@@ -2759,67 +2763,72 @@ final class Hosts {
         return computerLatency(id)?.spokenLabel ?? ""
     }
     func computerStatus(_ id: HostID, now: Date = Date(), counting: Bool = true, includeLatency: Bool = true) -> String {
-        guard let host = computer(id) else { return "Offline" }
-        if routesTurnedOff(for: id) { return "Turned off" }
-        if host.state == .unknownDevice { return "Revoked" }
-        if host.state == .paused { return "Paused" }
-        if host.state == .localNetworkDenied { return "Local network access off" }
+        guard let host = computer(id) else { return AppLocale.string("Offline") }
+        if routesTurnedOff(for: id) { return AppLocale.string("Turned off") }
+        if host.state == .unknownDevice { return AppLocale.string("Revoked") }
+        if host.state == .paused { return AppLocale.string("Paused") }
+        if host.state == .localNetworkDenied { return AppLocale.string("Local network access off") }
         guard id == openSessionsHost else {
             if let preferred = standbyRoute(for: id) {
-                return hasUsableEnabledRelay(for: id) ? "Online" : "Online · \(preferred.shortLabel)"
+                return hasUsableEnabledRelay(for: id) ? AppLocale.string("Online") : AppLocale.string("Online · \(preferred.shortLabel)")
             }
             if host.computer.lastSeenAt == nil {
                 if host.tailscaleEndpoint != nil && host.lanEndpoint == nil {
-                    return "Offline · Tailscale"
+                    return AppLocale.string("Offline · Tailscale")
                 }
                 if host.lanEndpoint != nil && host.tailscaleEndpoint == nil {
-                    return "Offline · LAN"
+                    return AppLocale.string("Offline · LAN")
                 }
                 if host.lanEndpoint != nil && host.tailscaleEndpoint != nil {
-                    return "Offline · Direct"
+                    return AppLocale.string(LocalizedStringResource("computer.status.offline_direct", defaultValue: "Offline · Direct", comment: "Offline status for a computer with direct network routes"))
                 }
             }
             return Self.offline(seen: host.computer.lastSeenAt, now: now)
         }
-        if host.isReconnecting { return "Reconnecting" }
+        if host.isReconnecting { return AppLocale.string("Reconnecting") }
         guard host.state == .connected else { return Self.offline(seen: host.computer.lastSeenAt, now: now) }
-        var parts = [host.activeRoute?.shortLabel ?? "Online"]
+        var parts = [host.activeRoute?.shortLabel ?? AppLocale.string("Online")]
         if includeLatency, host.activeRoute != nil, let latency = computerLatency(id) {
             parts.append(latency.label)
         }
         let count = counting ? needsYouCount(id) : 0
-        if count == 1 {
-            parts.append("1 needs you")
-        } else if count > 1 {
-            parts.append("\(count) need you")
+        if count > 0 {
+            parts.append(AppLocale.string("\(count) need you"))
         }
         return parts.joined(separator: " · ")
     }
     func relayFallbackSuffix(for id: HostID) -> String {
         guard let first = effectiveRoutes(for: id).first(where: { $0 != .relay }),
-              case .result(let result) = directReachability(for: id, route: first)?.state else { return " · fallback" }
-        if case .reachable = result { return " · fallback" }
-        return " · \(first.shortLabel) offline"
+              case .result(let result) = directReachability(for: id, route: first)?.state else {
+            return " · " + AppLocale.string(LocalizedStringResource("route.fallback.suffix", defaultValue: "fallback", comment: "Lowercase fallback suffix appended to Relay route status"))
+        }
+        if case .reachable = result {
+            return " · " + AppLocale.string(LocalizedStringResource("route.fallback.suffix", defaultValue: "fallback", comment: "Lowercase fallback suffix appended to Relay route status"))
+        }
+        return " · " + AppLocale.string("\(first.shortLabel) offline")
     }
     func hostDetailStatus(_ id: HostID, now: Date = Date()) -> HostDetailStatus {
-        guard let host = computer(id) else { return HostDetailStatus(onlineDot: false, text: "Offline") }
-        if routesTurnedOff(for: id) { return HostDetailStatus(onlineDot: false, text: "Turned off") }
+        guard let host = computer(id) else { return HostDetailStatus(onlineDot: false, text: AppLocale.string("Offline")) }
+        if routesTurnedOff(for: id) { return HostDetailStatus(onlineDot: false, text: AppLocale.string("Turned off")) }
         let isOpen = id == openSessionsHost
         if isOpen && host.state == .connecting {
             let routes = effectiveRoutes(for: id)
             if routes.count == 1, let route = routes.first {
-                return HostDetailStatus(onlineDot: false, text: "Connecting · \(route.shortLabel)")
+                return HostDetailStatus(onlineDot: false, text: AppLocale.string("Connecting · \(route.shortLabel)"))
             }
         }
         if isOpen && host.state == .connected {
             if let route = host.activeRoute {
-                let latencyPart = host.latencyMs.map { " · \(HostLatency(milliseconds: $0).label)" } ?? ""
-                return HostDetailStatus(onlineDot: true, text: "Connected · \(route.shortLabel)\(latencyPart) · encrypted", route: route)
+                if let latencyMs = host.latencyMs {
+                    let latency = HostLatency(milliseconds: latencyMs).label
+                    return HostDetailStatus(onlineDot: true, text: AppLocale.string("Connected · \(route.shortLabel) · \(latency) · encrypted"), route: route)
+                }
+                return HostDetailStatus(onlineDot: true, text: AppLocale.string("Connected · \(route.shortLabel) · encrypted"), route: route)
             }
-            return HostDetailStatus(onlineDot: true, text: "Connected · relay · encrypted")
+            return HostDetailStatus(onlineDot: true, text: AppLocale.string("Connected · relay · encrypted"))
         }
         if host.state == .paused {
-            return HostDetailStatus(onlineDot: false, text: "Paused · remote access off")
+            return HostDetailStatus(onlineDot: false, text: AppLocale.string("Paused · remote access off"))
         }
         if host.state == .localNetworkDenied {
             return HostDetailStatus(onlineDot: false, text: ConnectionState.localNetworkDenied.message)
@@ -2836,15 +2845,15 @@ final class Hosts {
                 return configured && isRouteDisabled(route, for: id)
             }
             if disabledDirects.count == 2 {
-                return HostDetailStatus(onlineDot: false, text: "Not on this account · Direct routes disabled")
+                return HostDetailStatus(onlineDot: false, text: AppLocale.string("Not on this account · Direct routes disabled"))
             }
             if let only = disabledDirects.first {
-                return HostDetailStatus(onlineDot: false, text: "Not on this account · \(only.shortLabel) disabled")
+                return HostDetailStatus(onlineDot: false, text: AppLocale.string("Not on this account · \(only.shortLabel) disabled"))
             }
-            return HostDetailStatus(onlineDot: false, text: "Not on this account")
+            return HostDetailStatus(onlineDot: false, text: AppLocale.string("Not on this account"))
         }
         if !isOpen, standbyRoute(for: id) != nil {
-            return HostDetailStatus(onlineDot: true, text: "Online")
+            return HostDetailStatus(onlineDot: true, text: AppLocale.string("Online"))
         }
         return HostDetailStatus(onlineDot: false, text: Self.offline(seen: host.computer.lastSeenAt, now: now))
     }
@@ -2892,11 +2901,20 @@ final class Hosts {
         return HostLinkPathState.resolve(peer: peer)
     }
     static func offline(seen: String?, now: Date) -> String {
-        let fractional = ISO8601DateFormatter(); fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        guard let seen, let date = ISO8601DateFormatter().date(from: seen) ?? fractional.date(from: seen) else { return "Offline" }
+        guard let seen, let date = AppLocale.parseISO8601(seen) else { return AppLocale.string("Offline") }
         let minutes = max(0, Int(now.timeIntervalSince(date) / 60))
-        let ago = minutes < 1 ? "just now" : minutes < 60 ? "\(minutes) min ago" : minutes < 24 * 60 ? "\(minutes / 60) h ago" : "\(minutes / (24 * 60)) d ago"
-        return "Offline · seen \(ago)"
+        if minutes < 1 {
+            return AppLocale.string("Offline · seen just now")
+        }
+        if minutes < 60 {
+            return AppLocale.string("Offline · seen \(minutes) min ago")
+        }
+        if minutes < 24 * 60 {
+            let hours = minutes / 60
+            return AppLocale.string("Offline · seen \(hours) h ago")
+        }
+        let days = minutes / (24 * 60)
+        return AppLocale.string("Offline · seen \(days) d ago")
     }
     func showSessions(for id: HostID) {
         selectSessionsHost(id)
@@ -2904,7 +2922,14 @@ final class Hosts {
     }
     func pairComputer() { presentPairing() }
     func terminal(for id: SessionID) -> TerminalSession? { computer(id.host)?.terminal(id.local) }
-    static func feedTime(_ value: String) -> String { String(value.dropFirst(11).prefix(5)) }
+    static func feedTime(
+        _ value: String,
+        timeZone: TimeZone? = nil,
+        locale: Locale? = nil
+    ) -> String {
+        guard let date = AppLocale.parseISO8601(value) else { return "" }
+        return AppLocale.shortTime(from: date, timeZone: timeZone, locale: locale)
+    }
     static func feedSender(_ from: String) -> String? {
         switch from {
         case "human": "you"
@@ -2931,30 +2956,33 @@ final class Hosts {
         case "feedEntryTooLarge":
             if let message = payload.nonEmptyString("message") { return (message, "SIGNAL", defaultSender, nil) }
         case "mission_warning":
-            if let message = payload.nonEmptyString("message") { return ("Warning: \(message)", "SIGNAL", defaultSender, nil) }
+            if let message = payload.nonEmptyString("message") { return (AppLocale.string("Warning: \(message)"), "SIGNAL", defaultSender, nil) }
         case "mission_start":
-            if let title = payload.nonEmptyString("title") { return ("Mission started: \(title)", "SIGNAL", defaultSender, nil) }
-            if let summary = payload.signalSummary { return ("Mission started (\(summary))", "SIGNAL", defaultSender, nil) }
+            if let title = payload.nonEmptyString("title") { return (AppLocale.string("Mission started: \(title)"), "SIGNAL", defaultSender, nil) }
+            if let summary = payload.signalSummary { return (AppLocale.string("Mission started (\(summary))"), "SIGNAL", defaultSender, nil) }
         case "mission_stopped":
-            if let summary = payload.signalSummary { return ("Mission stopped (\(summary))", "SIGNAL", defaultSender, nil) }
+            if let summary = payload.signalSummary { return (AppLocale.string("Mission stopped (\(summary))"), "SIGNAL", defaultSender, nil) }
         case "mission_reopened":
-            if let summary = payload.signalSummary { return ("Mission reopened (\(summary))", "SIGNAL", defaultSender, nil) }
+            if let summary = payload.signalSummary { return (AppLocale.string("Mission reopened (\(summary))"), "SIGNAL", defaultSender, nil) }
         case "role_joined":
             if let handle = payload.nonEmptyString("handle") {
-                let text = payload.nonEmptyString("runtime").map { "@\(handle) joined (\($0))" } ?? "@\(handle) joined"
+                let text = payload.nonEmptyString("runtime").map { AppLocale.string("@\(handle) joined (\($0))") } ?? AppLocale.string("@\(handle) joined")
                 return (text, "SIGNAL", defaultSender, nil)
             }
         case "role_removed":
-            if let handle = payload.nonEmptyString("handle") { return ("@\(handle) left", "SIGNAL", defaultSender, nil) }
+            if let handle = payload.nonEmptyString("handle") { return (AppLocale.string("@\(handle) left"), "SIGNAL", defaultSender, nil) }
         case "slot_restarted":
             if let handle = payload.nonEmptyString("handle") {
-                return ("@\(handle) restarted (fresh conversation, brief re-sent)", "SIGNAL", defaultSender, nil)
+                return (AppLocale.string("@\(handle) restarted (fresh conversation, brief re-sent)"), "SIGNAL", defaultSender, nil)
             }
         case "session_interrupted":
-            let base = defaultSender == nil ? "Session interrupted" : "Interrupted mid-turn"
             if let detail = payload.nonEmptyString("message") ?? payload.nonEmptyString("reason") ?? payload.signalSummary {
-                return ("\(base) (\(detail))", "SIGNAL", defaultSender, defaultTarget)
+                let text = defaultSender == nil
+                    ? AppLocale.string("Session interrupted (\(detail))")
+                    : AppLocale.string("Interrupted mid-turn (\(detail))")
+                return (text, "SIGNAL", defaultSender, defaultTarget)
             }
+            let base = defaultSender == nil ? AppLocale.string("Session interrupted") : AppLocale.string("Interrupted mid-turn")
             return (base, "SIGNAL", defaultSender, defaultTarget)
         default:
             break
@@ -3064,8 +3092,12 @@ extension Hosts {
         guard shouldRetrySelector else { return }
         for host in pairedHosts where host.id != openSessionsHost && hostLinkPathState(for: host.id) == .offline {
             for route in effectiveRoutes(for: host.id) where route != .relay {
-                guard case .result(.unreachable) = directReachability(for: host.id, route: route)?.state else { continue }
-                enqueueCheck(.init(hostID: host.id, route: route))
+                switch directReachability(for: host.id, route: route)?.state {
+                case .result(.unreachable), .result(.timedOut):
+                    enqueueCheck(.init(hostID: host.id, route: route))
+                default:
+                    continue
+                }
             }
         }
     }

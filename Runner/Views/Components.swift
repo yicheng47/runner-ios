@@ -117,7 +117,7 @@ struct SectionLabel: View {
     var body: some View {
         HStack(spacing: 8) {
             Text(title.uppercased()).foregroundStyle(color ?? Palette.muted)
-            if let count { Text("\(count)").foregroundStyle(Palette.muted) }
+            if let count { Text(verbatim: "\(count)").foregroundStyle(Palette.muted) }
         }.uiFont(.badge, weight: .semibold).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 4)
     }
 }
@@ -130,14 +130,16 @@ struct DemoNotice: View {
         if offline {
             let text: String = switch state {
             case .paused:
-                "Paused · remote access was turned off on this computer"
+                AppLocale.string("Paused · remote access was turned off on this computer")
             case .localNetworkDenied:
-                "Local network access is off · allow it in iOS Settings"
+                AppLocale.string("Local network access is off · allow it in iOS Settings")
             default:
                 if missingFromAccount {
-                    "Not on this account · Runner relay unavailable"
+                    AppLocale.string("Not on this account · Runner relay unavailable")
                 } else {
-                    reconnecting ? "Reconnecting · last-known data · actions unavailable" : "Offline · last-known data · actions unavailable"
+                    reconnecting
+                        ? AppLocale.string("Reconnecting · last-known data · actions unavailable")
+                        : AppLocale.string("Offline · last-known data · actions unavailable")
                 }
             }
             Text(text)
@@ -210,7 +212,7 @@ struct RuntimeMark: View {
             } else if let asset = runtime.asset {
                 Image(asset).renderingMode(.template).resizable().scaledToFit().foregroundStyle(color)
             } else { Image(systemName: "terminal").resizable().scaledToFit().foregroundStyle(color) }
-        }.frame(width: size, height: size).accessibilityLabel(runtime.rawValue)
+        }.frame(width: size, height: size).accessibilityLabel(runtime.displayName)
     }
     private var color: Color { Palette.mark(tint ?? .of(kind: .chat, runtime: runtime, stopped: false)) }
 }
@@ -237,7 +239,7 @@ struct SessionMark: View {
             ZStack { PixelAvatar(seed: avatarSeed, size: placement.avatarSize) }
                 .opacity(tint == .off ? 0.45 : 1)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(runtime.rawValue)
+                .accessibilityLabel(runtime.displayName)
         } else {
             switch placement {
             case .sidebar(let size):
@@ -555,7 +557,7 @@ struct PendingAskCountPill: View {
         HStack(spacing: 3) {
             TemplateIcon(name: "StatusHand", size: iconSize, color: tint)
                 .accessibilityHidden(true)
-            Text("\(count)")
+            Text(verbatim: "\(count)")
                 .uiFont(.badge, weight: .bold)
                 .monospacedDigit()
                 .foregroundStyle(labelTint)
@@ -566,7 +568,7 @@ struct PendingAskCountPill: View {
         .overlay(Capsule().strokeBorder(tint.opacity(strokeOpacity), lineWidth: 1))
         .fixedSize()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(count) pending \(count == 1 ? "question" : "questions")")
+        .accessibilityLabel(AppLocale.string("\(count) pending questions"))
     }
 }
 

@@ -408,7 +408,7 @@ final class TerminalSession {
     private func resync(_ applied: AppliedMessage) {
         Task { await applied.applied() }
         pendingActivities = []; latestStartupSeq = 0
-        releaseReceipts(); controller = .none; error = "The terminal changed while reconnecting. Refreshing its snapshot…"
+        releaseReceipts(); controller = .none; error = AppLocale.string("The terminal changed while reconnecting. Refreshing its snapshot…")
         let control: Companion.ControlMode = receivedControl ? (heldControl ? .take : .ifFree) : lastAttachControl
         requestAttach(control: control)
     }
@@ -546,7 +546,7 @@ final class TerminalSession {
                     if let failure = error as? ServiceFailure, failure.code == "notRunning" { self.markClosed() }
                     else {
                         onFailure?(self)
-                        self.error = error.localizedDescription
+                        self.error = (error as? ServiceFailure)?.message ?? error.localizedDescription
                     }
                 }
             }

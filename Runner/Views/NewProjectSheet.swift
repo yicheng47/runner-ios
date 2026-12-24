@@ -24,8 +24,10 @@ struct NewProjectSheet: View {
     }
 
     private var helpText: String {
-        let folder = draft.trimmedFolder.isEmpty ? "a folder" : SessionPlace.compact(draft.trimmedFolder, home: host.homeFolder)
-        return "Adds \(folder) on \(host.computer.name) as a project. Nothing in the folder changes."
+        if draft.trimmedFolder.isEmpty {
+            return AppLocale.string("Adds a folder on \(host.computer.name) as a project. Nothing in the folder changes.")
+        }
+        return AppLocale.string("Adds \(SessionPlace.compact(draft.trimmedFolder, home: host.homeFolder)) on \(host.computer.name) as a project. Nothing in the folder changes.")
     }
 
     var body: some View {
@@ -40,7 +42,7 @@ struct NewProjectSheet: View {
                             HStack(spacing: 8) {
                                 Text("Folder").foregroundStyle(Palette.text)
                                 Spacer(minLength: 8)
-                                Text(draft.trimmedFolder.isEmpty ? "Choose…" : SessionPlace.compact(draft.trimmedFolder, home: host.homeFolder))
+                                Text(draft.trimmedFolder.isEmpty ? AppLocale.string("Choose…") : SessionPlace.compact(draft.trimmedFolder, home: host.homeFolder))
                                     .foregroundStyle(Palette.secondary)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
@@ -55,7 +57,7 @@ struct NewProjectSheet: View {
                         .buttonStyle(.plain)
                         .accessibilityElement(children: .combine)
                         .accessibilityLabel("Folder")
-                        .accessibilityValue(draft.trimmedFolder.isEmpty ? "Choose…" : SessionPlace.compact(draft.trimmedFolder, home: host.homeFolder))
+                        .accessibilityValue(draft.trimmedFolder.isEmpty ? AppLocale.string("Choose…") : SessionPlace.compact(draft.trimmedFolder, home: host.homeFolder))
                         .accessibilityIdentifier("newProject.folder")
 
                         Divider().overlay(Palette.line).padding(.horizontal, 14)
@@ -254,7 +256,7 @@ private struct ChooseProjectFolderView: View {
 
                 if !choices.recentFolders.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        SectionLabel(title: "Recent folders")
+                        SectionLabel(title: AppLocale.string("Recent folders"))
                         Panel(cornerRadius: 14) {
                             ForEach(Array(choices.recentFolders.enumerated()), id: \.element) { index, folder in
                                 if index > 0 {
@@ -288,7 +290,7 @@ private struct ChooseProjectFolderView: View {
 
                 if !choices.projects.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        SectionLabel(title: "Projects")
+                        SectionLabel(title: AppLocale.string("Projects"))
                         Panel(cornerRadius: 14) {
                             ForEach(Array(choices.projects.enumerated()), id: \.element.id) { index, project in
                                 if index > 0 {
@@ -407,13 +409,13 @@ struct BrowseProjectFoldersView: View {
     }
 
     private var heading: String {
-        guard let path = page?.path else { return "Browse" }
+        guard let path = page?.path else { return AppLocale.string("Browse") }
         return isHome ? "~" : NewProjectDraft.defaultName(for: path)
     }
 
     private var subtitle: String {
-        guard let path = page?.path else { return "on \(host.computer.name)" }
-        return "\(SessionPlace.compact(path, home: host.homeFolder)) on \(host.computer.name)"
+        guard let path = page?.path else { return AppLocale.string("on \(host.computer.name)") }
+        return AppLocale.string("\(SessionPlace.compact(path, home: host.homeFolder)) on \(host.computer.name)")
     }
 
     var body: some View {
@@ -510,7 +512,7 @@ struct BrowseProjectFoldersView: View {
                                         .buttonStyle(.plain)
                                         .accessibilityElement(children: .combine)
                                         .accessibilityLabel(folder)
-                                        .accessibilityValue(existingProject == nil ? "" : "Already a project")
+                                        .accessibilityValue(existingProject == nil ? "" : AppLocale.string("Already a project"))
                                         .accessibilityIdentifier("newProject.browse.folder.\(folder)")
                                     }
                                 }

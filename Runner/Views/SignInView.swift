@@ -14,7 +14,7 @@ struct FirstLaunchView: View {
                     VStack(spacing: 6) {
                         VStack(spacing: 14) {
                             Image("TrailMark").resizable().frame(width: 76, height: 76)
-                            Text("Runner")
+                            Text(verbatim: "Runner")
                                 .uiFont(.title, weight: .bold)
                                 .foregroundStyle(Palette.text)
                                 .multilineTextAlignment(.center)
@@ -132,36 +132,105 @@ struct SignInView: View {
     private var account: AccountStore { store.account }
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 20) {
-                Text("Approve this iPhone").uiFont(.title, weight: .bold)
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    let remaining = max(0, Int(account.deadline?.timeIntervalSince(context.date) ?? 0))
-                    Text("Sign in on the page that opens, then approve this iPhone. \(remaining / 60):\(String(format: "%02d", remaining % 60)) left.").uiFont(.body).foregroundStyle(Palette.secondary)
-                }
-                if let enrollment = account.enrollment {
-                    VStack(spacing: 10) {
-                        Text(enrollment.userCode).uiFont(.largeTitle, weight: .bold, design: .monospaced).textSelection(.enabled).accessibilityIdentifier("signIn.code")
-                        Text("The page shows the same code before you approve.").uiFont(.badge).foregroundStyle(Palette.muted)
-                    }.frame(maxWidth: .infinity).padding(.vertical, 24).background(Palette.panel, in: RoundedRectangle(cornerRadius: 16))
-                    Text("Or type the code at \(enrollment.verificationUri.host ?? "")\(enrollment.verificationUri.path) on another device.").uiFont(.subbody).foregroundStyle(Palette.muted)
-                }
-                if account.starting { ProgressView() }
-                if let message = account.message { Text(message).uiFont(.subbody).foregroundStyle(Palette.warning) }
-                Spacer(minLength: 20)
-                Button(account.enrollment == nil ? "Start sign-in again" : "Open sign-in page") { if account.enrollment == nil { account.signIn() } else { account.openPage() } }.buttonStyle(PrimaryButtonStyle())
-                if let url = account.enrollment?.verificationUriComplete {
-                    Button("Copy link") { UIPasteboard.general.url = url }.uiFont(.body, weight: .bold).frame(maxWidth: .infinity, minHeight: 50).background(Palette.raised, in: RoundedRectangle(cornerRadius: 14))
-                }
-                Text("The page opens over Runner, so the app never sees your password.").uiFont(.badge).foregroundStyle(Palette.muted).multilineTextAlignment(.center).frame(maxWidth: .infinity)
-            }.foregroundStyle(Palette.text).padding(24).background(Palette.background).navigationTitle("Sign in").navigationBarTitleDisplayMode(.inline)
-                .navigationBarAppearanceSync()
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button("Cancel") { account.cancel() }
-                            .uiFont(.body)
-                            .uiTextCappedAtLarge()
+            GeometryReader { geometry in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        Text("Approve this iPhone")
+                            .uiFont(.title, weight: .bold)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("signIn.title")
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            let remaining = max(0, Int(account.deadline?.timeIntervalSince(context.date) ?? 0))
+                            let remainingText = "\(remaining / 60):\(String(format: "%02d", remaining % 60))"
+                            Text("Sign in on the page that opens, then approve this iPhone. \(remainingText) left.")
+                                .uiFont(.body)
+                                .foregroundStyle(Palette.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("signIn.instructions")
+                        }
+                        if let enrollment = account.enrollment {
+                            let verificationAddress = "\(enrollment.verificationUri.host ?? "")\(enrollment.verificationUri.path)"
+                            VStack(spacing: 10) {
+                                Text(enrollment.userCode)
+                                    .uiFont(.largeTitle, weight: .bold, design: .monospaced)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.55)
+                                    .textSelection(.enabled)
+                                    .accessibilityIdentifier("signIn.code")
+                                Text("The page shows the same code before you approve.")
+                                    .uiFont(.badge)
+                                    .foregroundStyle(Palette.muted)
+                                    .multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .accessibilityIdentifier("signIn.sameCode")
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 24)
+                            .background(Palette.panel, in: RoundedRectangle(cornerRadius: 16))
+                            Text("Or type the code at \(verificationAddress) on another device.")
+                                .uiFont(.subbody)
+                                .foregroundStyle(Palette.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("signIn.alternateDevice")
+                        }
+                        if account.starting { ProgressView() }
+                        if let message = account.message {
+                            Text(message)
+                                .uiFont(.subbody)
+                                .foregroundStyle(Palette.warning)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 20)
+                        Button {
+                            if account.enrollment == nil { account.signIn() } else { account.openPage() }
+                        } label: {
+                            Text(account.enrollment == nil ? AppLocale.string("Start sign-in again") : AppLocale.string("Open sign-in page"))
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                        }
+                        .buttonStyle(PrimaryButtonStyle())
+                        if let url = account.enrollment?.verificationUriComplete {
+                            Button {
+                                UIPasteboard.general.url = url
+                            } label: {
+                                Text("Copy link")
+                                    .uiFont(.body, weight: .bold)
+                                    .multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 10)
+                                    .frame(maxWidth: .infinity, minHeight: 50)
+                                    .background(Palette.raised, in: RoundedRectangle(cornerRadius: 14))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Text("The page opens over Runner, so the app never sees your password.")
+                            .uiFont(.badge)
+                            .foregroundStyle(Palette.muted)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity)
                     }
+                    .foregroundStyle(Palette.text)
+                    .padding(24)
+                    .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .topLeading)
                 }
+                .scrollBounceBehavior(.basedOnSize)
+            }
+            .background(Palette.background)
+            .navigationTitle("Sign in")
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarAppearanceSync()
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Cancel") { account.cancel() }
+                        .uiFont(.body)
+                        .uiTextCappedAtLarge()
+                }
+            }
         }
     }
 }

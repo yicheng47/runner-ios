@@ -717,14 +717,14 @@ struct ActiveHostConnectionTests {
     }
 
     @Test func hostDetailStatusAndSessionCountFollowSpecAcrossAllStates() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
         let suite = "ActiveHostDetail.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        let account = try await MockAccount.sample(defaults: defaults)
+        let account = try await MockAccount.sample(defaults: defaults, now: now)
         defer { account.finish() }
         let store = account.hosts
-        let now = Date()
 
         // 1. Open and connected: green dot, "Connected · relay · encrypted", session count shown.
         #expect(store.hostDetailStatus(mac, now: now) == .init(onlineDot: true, text: "Connected · relay · encrypted"))

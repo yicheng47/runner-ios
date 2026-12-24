@@ -38,7 +38,7 @@ struct ComputersView: View {
             }
 
             if !store.pairedHosts.isEmpty {
-                SettingsSection(title: "Paired")
+                SettingsSection(title: AppLocale.string("Paired"))
                     .id("computers.pairedSection")
                 Panel(cornerRadius: 14) {
                     ForEach(store.pairedHosts) { host in
@@ -62,7 +62,7 @@ struct ComputersView: View {
             }
 
             if !store.unpairedHosts.isEmpty {
-                SettingsSection(title: "Not paired")
+                SettingsSection(title: AppLocale.string("Not paired"))
                     .id("computers.unpairedSection")
                 Panel(cornerRadius: 14) {
                     ForEach(store.unpairedHosts) { host in
@@ -72,7 +72,7 @@ struct ComputersView: View {
                         HStack(spacing: 0) {
                             SettingsRow(
                                 title: host.name,
-                                detail: online ? "Online · Runner relay" : Hosts.offline(seen: computer?.lastSeenAt, now: Date()),
+                                detail: online ? AppLocale.string("Online · Runner relay") : Hosts.offline(seen: computer?.lastSeenAt, now: Date()),
                                 symbol: host.symbol,
                                 chevron: false,
                                 dimmed: !online
@@ -95,17 +95,17 @@ struct ComputersView: View {
                 let hasLAN = store.pairedHosts.contains { store.computer($0.id)?.lanEndpoint != nil }
                 let hasTailscale = store.pairedHosts.contains { store.computer($0.id)?.tailscaleEndpoint != nil }
                 let relayDetail: String = switch (hasLAN, hasTailscale) {
-                case (false, true): "Fallback when away from your tailnet"
-                case (true, false): "Fallback when away from your local network"
-                default: "Fallback when direct routes are unavailable"
+                case (false, true): AppLocale.string("Fallback when away from your tailnet")
+                case (true, false): AppLocale.string("Fallback when away from your local network")
+                default: AppLocale.string("Fallback when direct routes are unavailable")
                 }
-                SettingsSection(title: "Runner relay (optional)")
+                SettingsSection(title: AppLocale.string("Runner relay (optional)"))
                 Panel(cornerRadius: 14) {
                     Button {
                         store.account.signIn()
                     } label: {
                         SettingsRow(
-                            title: "Sign in for Runner relay",
+                            title: AppLocale.string("Sign in for Runner relay"),
                             detail: relayDetail,
                             symbol: "person.badge.plus"
                         )
@@ -117,8 +117,8 @@ struct ComputersView: View {
 
             if !store.hosts.isEmpty {
                 Text(store.account.credential != nil
-                    ? "Tap the scan button to pair a new computer or add routes to an existing one. Use a relay PIN while you’re away."
-                    : "Scan a QR code or paste a link to connect over Wi-Fi or Tailscale without an account.")
+                    ? AppLocale.string("Tap the scan button to pair a new computer or add routes to an existing one. Use a relay PIN while you’re away.")
+                    : AppLocale.string("Scan a QR code or paste a link to connect over Wi-Fi or Tailscale without an account."))
                     .uiFont(.badge)
                     .foregroundStyle(Palette.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -150,19 +150,19 @@ struct ComputersView: View {
 
     static func pairedRowPresentation(for id: HostID, store: Hosts) -> PairedRowInfo {
         guard let host = store.computer(id) else {
-            return PairedRowInfo(detail: "Offline", dot: nil, badge: nil, dimmed: true)
+            return PairedRowInfo(detail: AppLocale.string("Offline"), dot: nil, badge: nil, dimmed: true)
         }
         if store.routesTurnedOff(for: id) {
-            return PairedRowInfo(detail: "Turned off", dot: nil, symbol: "power", badge: nil, dimmed: false)
+            return PairedRowInfo(detail: AppLocale.string("Turned off"), dot: nil, symbol: "power", badge: nil, dimmed: false)
         }
         if host.state == .unknownDevice {
-            return PairedRowInfo(detail: "Pairing removed", dot: Palette.danger, badge: ("Revoked", .danger), dimmed: false)
+            return PairedRowInfo(detail: AppLocale.string("Pairing removed"), dot: Palette.danger, badge: (AppLocale.string("Revoked"), .danger), dimmed: false)
         }
         if host.state == .paused {
-            return PairedRowInfo(detail: "Paused", dot: Palette.warning, badge: nil, dimmed: false)
+            return PairedRowInfo(detail: AppLocale.string("Paused"), dot: Palette.warning, badge: nil, dimmed: false)
         }
         if host.state == .localNetworkDenied {
-            return PairedRowInfo(detail: "Local network access off", dot: Palette.warning, badge: ("LAN", .warning), dimmed: false)
+            return PairedRowInfo(detail: AppLocale.string("Local network access off"), dot: Palette.warning, badge: (RouteKind.lan.shortLabel, .warning), dimmed: false)
         }
         if host.state.isTerminalError || host.state == .busy || host.state == .tooManyChannels {
             let isDanger = host.state == .keyMismatch || host.state == .badHandshake
@@ -179,22 +179,20 @@ struct ComputersView: View {
 
         if isOpen {
             if host.isReconnecting {
-                return PairedRowInfo(detail: host.state == .connecting ? "Connecting" : "Reconnecting", dot: Palette.warning, badge: nil, dimmed: false)
+                return PairedRowInfo(detail: host.state == .connecting ? AppLocale.string("Connecting") : AppLocale.string("Reconnecting"), dot: Palette.warning, badge: nil, dimmed: false)
             }
             if host.state == .connected {
                 guard let route = host.activeRoute else {
-                    return PairedRowInfo(detail: "Connecting", dot: nil, badge: nil, dimmed: false)
+                    return PairedRowInfo(detail: AppLocale.string("Connecting"), dot: nil, badge: nil, dimmed: false)
                 }
                 let badge: (String, TopologyTone) = (route == .tailscale ? "TS" : route.shortLabel, .accent)
-                var parts = ["Connected"]
+                var parts = [AppLocale.string("Connected")]
                 if let latency = store.computerLatency(id) {
                     parts.append(latency.label)
                 }
                 let count = store.needsYouCount(id)
-                if count == 1 {
-                    parts.append("1 needs you")
-                } else if count > 1 {
-                    parts.append("\(count) need you")
+                if count > 0 {
+                    parts.append(AppLocale.string("\(count) need you"))
                 }
                 return PairedRowInfo(
                     detail: parts.joined(separator: " · "),
@@ -215,7 +213,7 @@ struct ComputersView: View {
             let badgeLabel = preferred == .tailscale ? "TS" : preferred.shortLabel
             let tone: TopologyTone = .neutral
             return PairedRowInfo(
-                detail: preferred == .relay ? "Online · Standby" : "Standby · Direct ready",
+                detail: preferred == .relay ? AppLocale.string("Online · Standby") : AppLocale.string("Standby · Direct ready"),
                 dot: tone.strokeColor,
                 badge: (badgeLabel, tone),
                 dimmed: false
@@ -375,10 +373,10 @@ struct HostDetailView: View {
                         }
                     }
 
-                    SettingsSection(title: "Pairing", detail: true)
+                    SettingsSection(title: AppLocale.string("Pairing"), detail: true)
                     Panel(cornerRadius: 14) {
                         SettingsDetailRow(
-                            title: "Paired",
+                            title: AppLocale.string(LocalizedStringResource("host.detail.paired_at", defaultValue: "Paired", comment: "Row label for the date this computer was paired")),
                             value: (hostStore.pairing?.pairedAt ?? store.localPairedAt(id) ?? Date(timeIntervalSince1970: 1792962000)).formatted(date: .abbreviated, time: .omitted)
                         )
                         SettingsSeparator()
@@ -411,7 +409,7 @@ struct HostDetailView: View {
 
                     Panel(cornerRadius: 14) {
                         Button(role: .destructive) { forgetting = true } label: {
-                            SettingsDangerRow(title: "Forget \(host.name)", symbol: "minus.circle")
+                            SettingsDangerRow(title: AppLocale.string("Forget \(host.name)"), symbol: "minus.circle")
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("host.forget")
@@ -419,8 +417,8 @@ struct HostDetailView: View {
                     .padding(.top, 22)
 
                     SettingsNote(text: store.account.credential != nil
-                        ? "Forget removes this iPhone’s key for \(host.name). Pair again via QR, pairing link, or relay PIN."
-                        : "Forget removes this iPhone’s key for \(host.name). Pair again via QR or pairing link.")
+                        ? AppLocale.string("Forget removes this iPhone’s key for \(host.name). Pair again via QR, pairing link, or relay PIN.")
+                        : AppLocale.string("Forget removes this iPhone’s key for \(host.name). Pair again via QR or pairing link."))
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
@@ -491,9 +489,9 @@ struct HostDetailView: View {
     private func detailHeaderStatus(hostStore: HostStore, linkState: HostLinkPathState) -> (text: String, dotColor: Color?, symbol: String?, textColor: Color) {
         if hostStore.state == .unknownDevice {
             let text: String = switch store.revokedPinEligibility(for: id) {
-            case .available: "Revoked · Runner relay online"
-            case .relayOffline: "Revoked · Offline on relay"
-            case .unavailable: "Revoked"
+            case .available: AppLocale.string("Revoked · Runner relay online")
+            case .relayOffline: AppLocale.string("Revoked · Offline on relay")
+            case .unavailable: AppLocale.string("Revoked")
             }
             return (text, Palette.danger, nil, Palette.danger)
         }
@@ -502,26 +500,40 @@ struct HostDetailView: View {
             return (store.hostDetailStatus(id).text, nil, "power", Palette.secondary)
         case .connecting(_, let route):
             if hostStore.state == .connected && hostStore.activeRoute == nil && route == nil {
-                return ("Connecting…", nil, nil, Palette.secondary)
+                return (AppLocale.string("Connecting…"), nil, nil, Palette.secondary)
             }
             return (store.hostDetailStatus(id).text, nil, nil, Palette.secondary)
         default: break
         }
         if case .activeDirect(let route, let latencyMs) = linkState {
-            let latencyPart = latencyMs.map { " · \(HostLatency(milliseconds: $0).label)" } ?? ""
             let tone: TopologyTone = .accent
-            return ("Connected · \(route.shortLabel)\(latencyPart) · encrypted", tone.strokeColor, nil, tone.textColor)
+            let text = if let latencyMs {
+                AppLocale.string("Connected · \(route.shortLabel) · \(HostLatency(milliseconds: latencyMs).label) · encrypted")
+            } else {
+                AppLocale.string("Connected · \(route.shortLabel) · encrypted")
+            }
+            return (text, tone.strokeColor, nil, tone.textColor)
         }
         if case .activeRelay(let latencyMs, let isFallback) = linkState {
-            let latencyPart = latencyMs.map { " · \(HostLatency(milliseconds: $0).label)" } ?? ""
+            let text: String
             if isFallback {
                 let suffix = store.relayFallbackSuffix(for: id)
-                return ("Connected · Relay\(latencyPart)\(suffix) · encrypted", Palette.accent, nil, Palette.accentText)
+                text = if let latencyMs {
+                    AppLocale.string("Connected · Relay · \(HostLatency(milliseconds: latencyMs).label)\(suffix) · encrypted")
+                } else {
+                    AppLocale.string("Connected · Relay\(suffix) · encrypted")
+                }
+            } else {
+                text = if let latencyMs {
+                    AppLocale.string("Connected · Relay · \(HostLatency(milliseconds: latencyMs).label) · encrypted")
+                } else {
+                    AppLocale.string("Connected · Relay · encrypted")
+                }
             }
-            return ("Connected · Relay\(latencyPart) · encrypted", Palette.accent, nil, Palette.accentText)
+            return (text, Palette.accent, nil, Palette.accentText)
         }
         if case .standby(_, let onlineOnRelay) = linkState {
-            let text = onlineOnRelay ? "Online · Standby (not currently open)" : "Standby · Direct ready"
+            let text = onlineOnRelay ? AppLocale.string("Online · Standby (not currently open)") : AppLocale.string("Standby · Direct ready")
             return (text, linkState.tone.strokeColor, nil, Palette.secondary)
         }
         if case .error(_, let isDanger) = linkState {
@@ -541,7 +553,7 @@ struct HostDetailView: View {
         return Panel(cornerRadius: 14) {
             Button { store.showSessions(for: id) } label: {
                 SettingsNavigationDetailRow(
-                    title: isStandby ? "Open in Sessions" : "Show in Sessions",
+                    title: isStandby ? AppLocale.string("Open in Sessions") : AppLocale.string("Show in Sessions"),
                     symbol: "folder",
                     symbolColor: isStandby ? Palette.accentText : Palette.text
                 ) {
@@ -568,7 +580,7 @@ struct HostDetailView: View {
     @ViewBuilder
     private func preservedRoutesSection(hostStore: HostStore, order: [RouteKind]) -> some View {
         HStack(alignment: .bottom, spacing: 8) {
-            SettingsSection(title: "Routes (preserved)", detail: true)
+            SettingsSection(title: AppLocale.string("Routes (preserved)"), detail: true)
             Text("Reuses saved order")
                 .settingsFont(11, weight: .medium, relativeTo: .caption2)
                 .foregroundStyle(Palette.muted)
@@ -592,13 +604,13 @@ struct HostDetailView: View {
         }
         let subtitle: String = switch route {
         case .lan:
-            hostStore.lanEndpoint?.formattedAddress ?? "No address saved"
+            hostStore.lanEndpoint?.formattedAddress ?? AppLocale.string("No address saved")
         case .tailscale:
-            hostStore.tailscaleEndpoint?.formattedAddress ?? "No address saved"
+            hostStore.tailscaleEndpoint?.formattedAddress ?? AppLocale.string("No address saved")
         case .relay:
             store.hasUsableRelay(for: id.rawValue)
-                ? (hostStore.computer.online ? "Fallback · Ready" : "Fallback · Offline")
-                : (store.account.credential == nil ? "Signed out" : "Not on this account")
+                ? (hostStore.computer.online ? AppLocale.string("Fallback · Ready") : AppLocale.string("Fallback · Offline"))
+                : (store.account.credential == nil ? AppLocale.string("Signed out") : AppLocale.string("Not on this account"))
         }
         return HStack(spacing: 12) {
             routeTransportIcon(route: route, tone: .muted)
@@ -608,7 +620,7 @@ struct HostDetailView: View {
                         .settingsFont(15, weight: .medium)
                         .foregroundStyle(Palette.text)
                     if configured {
-                        borderlessStatusTag("Saved", tone: .neutral, dot: false)
+                        borderlessStatusTag(AppLocale.string("Saved"), tone: .neutral, dot: false)
                     }
                 }
                 Text(subtitle)
@@ -631,7 +643,7 @@ struct HostDetailView: View {
             ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 0))
             : AnyLayout(HStackLayout(alignment: .bottom, spacing: 0))
         header {
-            SettingsSection(title: "Routes", detail: true)
+            SettingsSection(title: AppLocale.string("Routes"), detail: true)
             if policy != nil {
                 Button {
                     dragSession = nil
@@ -730,8 +742,8 @@ struct HostDetailView: View {
 
         if store.isMissingFromCurrentAccount(id) {
             let notice = store.hasLeftCurrentAccount(id)
-                ? "\(host.name) is no longer on this Runner account. Runner relay is unavailable."
-                : "\(host.name) isn’t on this Runner account. Runner relay is unavailable."
+                ? AppLocale.string("\(host.name) is no longer on this Runner account. Runner relay is unavailable.")
+                : AppLocale.string("\(host.name) isn’t on this Runner account. Runner relay is unavailable.")
             Text(notice)
                 .settingsFont(12, relativeTo: .caption)
                 .foregroundStyle(Palette.activeTheme.isLight ? Palette.warningInk : Palette.warning)
@@ -757,33 +769,37 @@ struct HostDetailView: View {
     private func guidance(for host: DemoHost, configured: [RouteKind], linkState: HostLinkPathState) -> String {
         if let session = dragSession {
             if session.hasMoved {
-                let positions = ["first", "second", "third"]
-                let rank = session.targetIndex < positions.count ? positions[session.targetIndex] : "#\(session.targetIndex + 1)"
-                return "Release to put \(session.dragged.title) \(rank)."
+                switch session.targetIndex {
+                case 0: return AppLocale.string("Release to put \(session.dragged.title) first.")
+                case 1: return AppLocale.string("Release to put \(session.dragged.title) second.")
+                case 2: return AppLocale.string("Release to put \(session.dragged.title) third.")
+                default: return AppLocale.string("Release to put \(session.dragged.title) at position \(session.targetIndex + 1).")
+                }
             }
-            return "Drag up or down to change priority."
+            return AppLocale.string("Drag up or down to change priority.")
         }
         let enabled = store.effectiveRoutes(for: id)
         if linkState == .turnedOff {
             if configured.count == 1, let route = configured.first {
-                return "\(host.name) is still paired. Turn on \(route.title) to reconnect."
+                return AppLocale.string("\(host.name) is still paired. Turn on \(route.title) to reconnect.")
             }
-            return "Turn on a route to reconnect. This iPhone stays paired with \(host.name)."
+            return AppLocale.string("Turn on a route to reconnect. This iPhone stays paired with \(host.name).")
         }
         if enabled.count == 1, let route = enabled.first {
             if case .connecting(false, _) = linkState {
-                return route == .relay ? "Runner is trying relay for \(host.name)."
-                    : "Runner is trying the saved \(route.shortLabel) address. Your other routes stay off."
+                return route == .relay
+                    ? AppLocale.string("Runner is trying relay for \(host.name).")
+                    : AppLocale.string("Runner is trying the saved \(route.shortLabel) address. Your other routes stay off.")
             }
             if route == .relay, configured.count == 1 {
-                return "Add a direct connection to use Local network or Tailscale. You can turn off relay and stay paired."
+                return AppLocale.string("Add a direct connection to use Local network or Tailscale. You can turn off relay and stay paired.")
             }
             if configured.count == 1 {
-                return "You can turn off \(route.title) and stay paired with \(host.name). Turn it back on to reconnect."
+                return AppLocale.string("You can turn off \(route.title) and stay paired with \(host.name). Turn it back on to reconnect.")
             }
-            return "Only \(route.title) is on. Your other routes keep their saved settings."
+            return AppLocale.string("Only \(route.title) is on. Your other routes keep their saved settings.")
         }
-        return "Drag rows to reorder. Tap a route for details. Turning a route off keeps its settings."
+        return AppLocale.string("Drag rows to reorder. Tap a route for details. Turning a route off keeps its settings.")
     }
 
     private func moveRoute(_ route: RouteKind, by delta: Int) {
@@ -905,7 +921,7 @@ struct HostDetailView: View {
                     }
                     Spacer(minLength: 4)
                     if !configured && !unavailable {
-                        Text(signIn ? "Sign in" : "Add")
+                        Text(signIn ? AppLocale.string("Sign in") : AppLocale.string("Add"))
                             .settingsFont(14, weight: .semibold)
                             .foregroundStyle(Palette.accentText)
                             .padding(.horizontal, 10)
@@ -952,7 +968,7 @@ struct HostDetailView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(route.title)
-                .accessibilityValue(disabled ? "Off" : "On")
+                .accessibilityValue(disabled ? AppLocale.string("Off") : AppLocale.string("On"))
                 .accessibilityAddTraits(.isToggle)
                 .accessibilityIdentifier("host.routes.\(route.rawValue).switch")
                 .padding(.trailing, 9)
@@ -998,50 +1014,52 @@ struct HostDetailView: View {
         let isOpen = id == store.openSessionsHost
         let isActive = isOpen && hostStore.state == .connected && hostStore.activeRoute == route
         let endpoint = route == .lan ? hostStore.lanEndpoint : hostStore.tailscaleEndpoint
-        let subtitle = route == .relay ? "Cloud fallback" : (endpoint?.formattedAddress ?? "No address saved")
+        let subtitle = route == .relay ? AppLocale.string("Cloud fallback") : (endpoint?.formattedAddress ?? AppLocale.string("No address saved"))
         if !store.availableRoutes(for: id).contains(route) {
-            let relayText = store.account.credential == nil ? "Requires a Runner account" : "Not on this account"
+            let relayText = store.account.credential == nil ? AppLocale.string("Requires a Runner account") : AppLocale.string("Not on this account")
             return RouteHeaderPresentation(iconTone: .muted, tag: nil, subtitle: route == .relay ? relayText : subtitle,
                                            subtitleColor: Palette.secondary, monoSubtitle: false)
         }
         func row(_ text: String, tone: TopologyTone, dot: Bool = false, symbol: String? = nil, mono: Bool = false, color: Color = Palette.secondary) -> RouteHeaderPresentation {
             RouteHeaderPresentation(iconTone: tone, tag: (text, tone, dot, symbol, mono), subtitle: subtitle, subtitleColor: color, monoSubtitle: route != .relay)
         }
-        if store.isRouteDisabled(route, for: id) { return row("Off", tone: .neutral) }
+        if store.isRouteDisabled(route, for: id) { return row(AppLocale.string("Off"), tone: .neutral) }
         if isActive {
             let hasLatency = hostStore.latencyMs != nil
-            return row(hostStore.latencyMs.map { HostLatency(milliseconds: $0).label } ?? "Active", tone: .accent, dot: true, mono: hasLatency)
+            let activeText = hostStore.latencyMs.map { HostLatency(milliseconds: $0).label }
+                ?? AppLocale.string(LocalizedStringResource("route.status.active", defaultValue: "Active", comment: "Route status badge when currently connected without latency"))
+            return row(activeText, tone: .accent, dot: true, mono: hasLatency)
         }
         if case .connecting(false, route) = linkState {
-            return row("Connecting", tone: .neutral)
+            return row(AppLocale.string("Connecting"), tone: .neutral)
         }
         if route != .relay {
             let state = store.directReachability(for: id, route: route)?.state
             let warning = Palette.activeTheme.isLight ? Palette.warningInk : Palette.warning
             if (route == .lan && hostStore.state == .localNetworkDenied) || state == .result(.localNetworkDenied) {
-                return row("Permission off", tone: .warning, symbol: "exclamationmark.triangle", color: warning)
+                return row(AppLocale.string("Permission off"), tone: .warning, symbol: "exclamationmark.triangle", color: warning)
             }
             switch state {
             case .result(.identityMismatch):
-                return row("Mismatch", tone: .danger, symbol: "exclamationmark.shield", color: Palette.danger)
+                return row(AppLocale.string("Mismatch"), tone: .danger, symbol: "exclamationmark.shield", color: Palette.danger)
             case .result(.rejected):
-                return row("Rejected", tone: .warning, symbol: "exclamationmark.triangle", color: warning)
+                return row(AppLocale.string("Rejected"), tone: .warning, symbol: "exclamationmark.triangle", color: warning)
             case .checking:
-                return row("Checking…", tone: .muted)
+                return row(AppLocale.string("Checking…"), tone: .muted)
             case .result(.reachable) where linkState != .offline:
                 if case .standby(let preferred, _) = linkState, preferred == route {
-                    return row("Standby", tone: .neutral, dot: true)
+                    return row(AppLocale.string("Standby"), tone: .neutral, dot: true)
                 }
-                return row("Ready", tone: .neutral, dot: true)
+                return row(AppLocale.string("Ready"), tone: .neutral, dot: true)
             default:
-                return row("Offline", tone: .muted)
+                return row(AppLocale.string("Offline"), tone: .muted)
             }
         }
 
         if !hostStore.computer.online || linkState == .offline {
-            return row("Offline", tone: .muted)
+            return row(AppLocale.string("Offline"), tone: .muted)
         }
-        return row("Ready", tone: .neutral, dot: true)
+        return row(AppLocale.string("Ready"), tone: .neutral, dot: true)
     }
 
     private func routeTransportIcon(route: RouteKind, tone: TopologyTone, lifted: Bool = false) -> some View {
@@ -1358,7 +1376,7 @@ private struct RoutePriorityHeader: View {
         let textColor = isHighlighted ? Palette.accentText : isEnabled ? Palette.text : Palette.secondary
 
         return HStack(spacing: 4) {
-            Text("\(index + 1)")
+            Text(verbatim: "\(index + 1)")
             Text(route.shortLabel)
         }
         .settingsFont(12, weight: .medium, relativeTo: .caption)
@@ -1371,7 +1389,11 @@ private struct RoutePriorityHeader: View {
         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(border, lineWidth: 1))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(route.title), priority \(index + 1) of \(order.count)")
-        .accessibilityValue(isHighlighted ? "Active" : isOff ? "Off" : "")
+        .accessibilityValue(
+            isHighlighted
+                ? AppLocale.string(LocalizedStringResource("route.status.active", defaultValue: "Active", comment: "Route status badge when currently connected without latency"))
+                : isOff ? AppLocale.string("Off") : ""
+        )
         .accessibilityIdentifier("host.routes.priority.\(route.rawValue)")
     }
 }

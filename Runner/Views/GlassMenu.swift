@@ -78,7 +78,7 @@ extension GlassMenuPage {
     /// Rename, Pin, Move, Fork and Move to its own tab; then Stop or Resume; then the destructive action, each group only if it has anything left.
     static func actions(
         _ actions: [SidebarAction],
-        label: (SidebarAction) -> String = \.rawValue,
+        label: (SidebarAction) -> String = \.title,
         symbol: (SidebarAction) -> String = \.symbol,
         enabled: (SidebarAction) -> Bool = { _ in true },
         move: GlassMenuPage? = nil,
@@ -104,7 +104,7 @@ extension GlassMenuPage {
                 GlassMenuItem(
                     id: "menu.toggleLinkGroup",
                     leading: .symbol(linkGroupToggle.open ? "rectangle.compress.vertical" : "rectangle.expand.vertical"),
-                    title: linkGroupToggle.open ? "Collapse missions" : "Expand missions",
+                    title: linkGroupToggle.open ? AppLocale.string("Collapse missions") : AppLocale.string("Expand missions"),
                     action: linkGroupToggle.action
                 )
             )
@@ -119,9 +119,9 @@ extension GlassMenuPage {
         func item(_ id: String, _ symbol: String, _ title: String, _ project: String?) -> GlassMenuItem {
             GlassMenuItem(id: id, leading: .symbol(symbol), title: title, trailing: project == current ? .check : .none) { Task { await host.move(target, project: project) } }
         }
-        return GlassMenuPage(title: "Move to project", groups: [
+        return GlassMenuPage(title: AppLocale.string("Move to project"), groups: [
             (host.overview?.projects ?? []).map { item("menu.move.\($0.id)", "folder", $0.name, $0.id) },
-            [item("menu.move.none", "clock.arrow.circlepath", "No project", nil)]
+            [item("menu.move.none", "clock.arrow.circlepath", AppLocale.string("No project"), nil)]
         ].filter { !$0.isEmpty })
     }
     @MainActor static func linkMission(
@@ -134,11 +134,13 @@ extension GlassMenuPage {
         guard let mission = host.mission(id) else { return GlassMenuPage(groups: []) }
         let missionProject = host.sidebarNodes.first { $0.kind.rawValue == "mission" && $0.id == id }?.parent ?? mission.project
         let projectName = missionProject.flatMap { pid in host.overview?.projects.first { $0.id == pid }?.name ?? pid }
-        let title = tabID == nil ? "Link to chat" : "Choose a chat in this tab"
-        let subtitle = tabID == nil ? (projectName.map { "In \($0)" } ?? "Outside projects") : "Split tab · \(projectName ?? "No project")"
+        let title = tabID == nil ? AppLocale.string("Link to chat") : AppLocale.string("Choose a chat in this tab")
+        let subtitle = tabID == nil
+            ? (projectName.map { AppLocale.string("In \($0)") } ?? AppLocale.string("Outside projects"))
+            : AppLocale.string("Split tab · \(projectName ?? AppLocale.string("No project"))")
         let emptyMessage = tabID == nil
-            ? (projectName.map { "No direct chats in \($0). Start a chat in this project to link a mission." } ?? "No direct chats outside projects. Start a chat outside projects to link a mission.")
-            : "No direct chats in this tab."
+            ? (projectName.map { AppLocale.string("No direct chats in \($0). Start a chat in this project to link a mission.") } ?? AppLocale.string("No direct chats outside projects. Start a chat outside projects to link a mission."))
+            : AppLocale.string("No direct chats in this tab.")
         let current = mission.linkedChat?.sessionId
         let enabled = host.state == .connected && host.features.contains("linkMission") && !host.actingOnMission.contains(id)
         let items = host.linkableChatCandidates(forMission: id, inTab: tabID).compactMap { sessionID -> GlassMenuItem? in
@@ -150,7 +152,7 @@ extension GlassMenuPage {
                 id: "mission.link.\(sessionID)",
                 leading: .mark(runtime, tint: .of(kind: .chat, runtime: runtime, stopped: stopped), avatarSeed: session.chatAvatarSeed),
                 title: session.title,
-                detail: Text("\(runtime.rawValue) · \(host.paneState(sessionID))"),
+                detail: Text(verbatim: "\(runtime.displayName) · \(host.paneState(sessionID))"),
                 trailing: selected ? .check : .none,
                 height: 52,
                 titleWeight: .semibold,
@@ -178,7 +180,7 @@ extension GlassMenuPage {
     @MainActor private static func newSessionItems(for host: HostStore?, enabled: Bool, tap: @escaping (NewSessionKind) -> Void) -> [GlassMenuItem] {
         let features = host.map { $0.state == .connected ? $0.features : $0.lastFeatures }
         return NewSessionKind.allCases.filter { kind in features.map { kind.isSupported(by: $0) } ?? true }.map { kind in
-            GlassMenuItem(id: "menu.new.\(kind.rawValue)", leading: .symbol(kind.symbol), title: kind.rawValue, enabled: enabled) {
+            GlassMenuItem(id: "menu.new.\(kind.rawValue)", leading: .symbol(kind.symbol), title: kind.title, enabled: enabled) {
                 tap(kind)
             }
         }
@@ -197,7 +199,7 @@ extension GlassMenuPage {
             GlassMenuItem(
                 id: "sessions.newProject",
                 leading: .symbol("folder.badge.plus"),
-                title: "New project…",
+                title: AppLocale.string("New project…"),
                 enabled: host?.canCreateProject == true,
                 action: newProject
             )
@@ -207,7 +209,7 @@ extension GlassMenuPage {
         groups.append([GlassMenuItem(
             id: "sessions.scan",
             leading: .symbol("qrcode.viewfinder"),
-            title: "Scan QR code…",
+            title: AppLocale.string("Scan QR code…"),
             detail: Text("Pair a computer or add routes"),
             height: 54,
             titleWeight: .semibold,
@@ -215,9 +217,9 @@ extension GlassMenuPage {
             action: scan
         )])
         return GlassMenuPage(
-            title: project.map { id in "In \(host?.overview?.projects.first { $0.id == id }?.name ?? id)" },
+            title: project.map { id in AppLocale.string("In \(host?.overview?.projects.first { $0.id == id }?.name ?? id)") },
             groups: groups,
-            groupTitles: [scanIndex: "COMPUTERS"]
+            groupTitles: [scanIndex: AppLocale.string("COMPUTERS")]
         )
     }
     @MainActor static func project(
@@ -232,7 +234,7 @@ extension GlassMenuPage {
             GlassMenuItem(
                 id: "menu.deleteProject",
                 leading: .symbol("trash"),
-                title: "Delete project…",
+                title: AppLocale.string("Delete project…"),
                 danger: true,
                 enabled: !host.actingOnSidebar.contains(id),
                 action: delete
@@ -337,7 +339,7 @@ struct GlassMenuRow: View {
                 if pendingAsks >= 2 && glyph != .error {
                     PendingAskCountPill(count: pendingAsks)
                 } else if pendingAsks == 1 && glyph != .error {
-                    StatusGlyph(kind: .approval, size: .regular, label: "1 pending question")
+                    StatusGlyph(kind: .approval, size: .regular, label: AppLocale.string("\(1) pending questions"))
                 } else if let glyph {
                     StatusGlyph(kind: glyph, size: .regular, label: glyph.rollupAccessibilityLabel)
                 }
@@ -365,7 +367,7 @@ struct GlassMenuRow: View {
             if count != nil || selected {
                 HStack(spacing: 8) {
                     if let count {
-                        Text("\(count)")
+                        Text(verbatim: "\(count)")
                             .uiFont(.badge, weight: .medium, design: .monospaced)
                             .monospacedDigit()
                             .foregroundStyle(Palette.secondary)
