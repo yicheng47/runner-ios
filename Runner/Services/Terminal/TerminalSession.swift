@@ -21,13 +21,13 @@ final class TerminalSession {
         didSet {
             if controller != .none {
                 heldControl = controller == .you
-                lastNonNoneController = controller
+                lastConfirmedController = .some(controller)
             }
             syncInputAvailability()
         }
     }
     private var heldControl = false
-    private var lastNonNoneController: Companion.Controller = .none
+    private var lastConfirmedController: Companion.Controller? = nil
     private var canResume = false
     private var resumingAttach = false {
         didSet { syncInputAvailability() }
@@ -174,6 +174,7 @@ final class TerminalSession {
         resumingAttach = false
         lastAttachControl = control
         receivedControl = false
+        lastConfirmedController = nil
         closed = false; error = nil; controller = .none
         seq = nil; snapshotting = false; awaitingResize = false; pendingViewport = false; snapshotMetadata = nil; snapshotBytes = 0
         pendingActivities = []; latestStartupSeq = 0
@@ -184,9 +185,9 @@ final class TerminalSession {
         pendingManualAttach = false
         resumingAttach = true
         lastAttachControl = control
+        let priorController: Companion.Controller? = controller != .none ? .some(controller) : lastConfirmedController
         receivedControl = false
         closed = false; error = nil
-        let priorController = controller != .none ? controller : lastNonNoneController
         controller = .none
         let cols = UInt16(desiredColumns), rows = UInt16(desiredRows), id = id
         enqueue(
@@ -194,8 +195,12 @@ final class TerminalSession {
                 session.resumingAttach = false
                 if case .object(let fields) = result, case .bool(true) = fields["resumed"] {
                     if !session.receivedControl, session.controller == .none {
-                        if priorController != .none {
-                            session.controller = priorController
+                        if let priorController {
+                            if priorController == .none {
+                                session.receivedControl = true
+                            } else {
+                                session.controller = priorController
+                            }
                         } else if session.heldControl {
                             session.controller = .you
                         }
@@ -211,6 +216,7 @@ final class TerminalSession {
                 } else if !session.receivedControl {
                     // Fallback to full snapshot: drop stale control and seq until replacement snapshot + resized arrive.
                     session.controller = .none
+                    session.lastConfirmedController = nil
                     if !session.snapshotting && !session.awaitingResize {
                         session.seq = nil
                     }
@@ -236,7 +242,7 @@ final class TerminalSession {
         clearSelection?()
         wantsAttachment = false
         heldControl = false
-        lastNonNoneController = .none
+        lastConfirmedController = nil
         pendingManualAttach = false
         suspendedInBackground = false
         resumingAttach = false
@@ -275,8 +281,8 @@ final class TerminalSession {
     }
     func suspend(preservingTerminalError: Bool = false) {
         heldControl = false
-        if lastNonNoneController == .you {
-            lastNonNoneController = .none
+        if lastConfirmedController == .you {
+            lastConfirmedController = nil
         }
         pendingManualAttach = false
         suspendedInBackground = true
@@ -310,7 +316,7 @@ final class TerminalSession {
                       metadata.precedingChar == snapshot.precedingChar, metadata.unfinishedLen == snapshot.unfinishedLen else { resync(applied); return }
             } else {
                 pendingActivities = []; latestStartupSeq = 0
-                controller = .none; receivedControl = false
+                controller = .none; receivedControl = false; lastConfirmedController = nil
                 releaseReceipts(); output = []; replay = []; parserContext = nil; outputStart = 0; revision += 1
                 snapshotMetadata = snapshot; snapshotBytes = 0
             }
@@ -384,7 +390,10 @@ final class TerminalSession {
         case .resized(let size):
             guard !snapshotting, let seq,
                   awaitingResize ? size.seq == seq && Int(size.cols) == columns && Int(size.rows) == rows : size.seq == seq + 1 else { resync(applied); return }
-            error = nil; awaitingResize = false; receivedControl = true; suspendedInBackground = false; self.seq = size.seq; columns = Int(size.cols); rows = Int(size.rows); controller = size.controller.effective
+            let resolved = size.controller.effective
+            error = nil; awaitingResize = false; receivedControl = true; suspendedInBackground = false; self.seq = size.seq; columns = Int(size.cols); rows = Int(size.rows); controller = resolved
+            heldControl = resolved == .you
+            lastConfirmedController = .some(resolved)
             if tracksStartupActivity, var tracker = activityTracker {
                 let nextActivity = tracker.applyResized(seq: size.seq, columns: columns, rows: rows)
                 activityTracker = tracker

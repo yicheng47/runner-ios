@@ -189,6 +189,12 @@ private struct TerminalPaneBody: View {
                 .padding(.horizontal, 12)
                 .padding(.bottom, 10)
             }
+            if !isRevoked, !isArchiving, !stoppedAgent, service.canTakeControl {
+                TerminalControlRow(controller: service.controller) {
+                    guard !isArchiving else { return }
+                    service.takeControl()
+                }
+            }
             GeometryReader { _ in
                 GhosttyTerminalView(service: service, output: service.output, style: TerminalMetricsStyle(preferences: store.preferences), isVisible: isVisible,
                     openURL: openURL,
@@ -334,27 +340,18 @@ private struct TerminalPaneBody: View {
                 Task { await store.probeConnections(for: session.id.host) }
             }
             .padding(12)
-        } else if !isRevoked, service.state != .connected || ((service.canTakeControl || (service.closed && !stoppedAgent)) && !isArchiving) {
+        } else if !isRevoked, service.state != .connected || (service.closed && !stoppedAgent && !isArchiving) {
             VStack(alignment: .leading, spacing: 12) {
                 Text(
                     service.state == .paused ? AppLocale.string("Remote access is paused on \(name)")
                     : service.state != .connected ? AppLocale.string("Can’t reach \(name)")
-                    : service.closed ? AppLocale.string("This terminal has closed")
-                    : AppLocale.string("\(name) took this terminal back")
+                    : AppLocale.string("This terminal has closed")
                 ).uiFont(.headline)
                 if !service.closed {
                     Text(
                         service.state == .paused ? AppLocale.string("Turn Remote access back on in \(name)’s Settings to resume.")
-                        : service.state != .connected ? AppLocale.string("Its agents keep running there, and this screen picks up where it is when you reconnect.")
-                        : AppLocale.string("It’s sized for that screen, and typing here is off.")
+                        : AppLocale.string("Its agents keep running there, and this screen picks up where it is when you reconnect.")
                     ).uiFont(.subbody).foregroundStyle(Palette.secondary)
-                }
-                if service.canTakeControl {
-                    Button("Take control") {
-                        guard !isArchiving else { return }
-                        service.takeControl()
-                    }.buttonStyle(PrimaryButtonStyle())
-                } else if !service.closed {
                     Button("Try again") {
                         Task {
                             let hostID = session.id.host
@@ -441,6 +438,147 @@ private struct TerminalPaneBody: View {
     }
     private func resetInput() { input.reset(); navigation = .main; modifiers = .init() }
 
+}
+
+struct TerminalControlBannerState: Equatable {
+    let symbol: String
+    let label: String
+    let actionLabel: String
+
+    init?(controller: Companion.Controller, locale: Locale? = nil) {
+        switch controller {
+        case .you:
+            return nil
+        case .desktop:
+            symbol = "desktopcomputer"
+            label = Self.localized("Desktop has control", locale: locale)
+        case .browser(let name):
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                symbol = "eye"
+                label = Self.localized("Read-only", locale: locale)
+            } else {
+                symbol = "laptopcomputer"
+                label = Self.localized("\(trimmed) has control", locale: locale)
+            }
+        case .none, .unknown:
+            symbol = "eye"
+            label = Self.localized("Read-only", locale: locale)
+        }
+        actionLabel = Self.localized("Take control", locale: locale)
+    }
+
+    private static func localized(_ resource: LocalizedStringResource, locale: Locale?) -> String {
+        if AppLocale.override != nil || AppLocale.activeLocale != nil {
+            return AppLocale.string(resource)
+        }
+        if let locale,
+           locale.identifier != Locale.current.identifier,
+           locale.identifier != Locale.autoupdatingCurrent.identifier {
+            var resolved = resource
+            resolved.locale = locale
+            return String(localized: resolved)
+        }
+        return AppLocale.string(resource)
+    }
+}
+
+struct TerminalControlRow: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.uiTextSize) private var uiTextSize
+    @Environment(\.locale) private var locale
+    @UIScaledMetric(relativeTo: .subheadline) private var iconSize: CGFloat = 16
+    let controller: Companion.Controller
+    let onTakeControl: () -> Void
+
+    private var stacksVertically: Bool {
+        dynamicTypeSize.isAccessibilitySize || (uiTextSize == .extraLarge && dynamicTypeSize >= .xxxLarge)
+    }
+
+    var body: some View {
+        if let state = TerminalControlBannerState(controller: controller, locale: locale) {
+            Group {
+                if stacksVertically {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            controllerSymbol(state.symbol)
+                            Text(verbatim: state.label)
+                                .uiFont(.sender, weight: .medium)
+                                .foregroundStyle(Palette.text)
+                                .lineLimit(2)
+                                .truncationMode(.tail)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .accessibilityLabel(state.label)
+                                .accessibilityIdentifier("terminal.controlLabel")
+                        }
+                        Button(action: onTakeControl) {
+                            Text(verbatim: state.actionLabel)
+                                .uiFont(.subbody, weight: .semibold)
+                                .foregroundStyle(Palette.accentText)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .padding(.vertical, 6)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("terminal.takeControl")
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+                    .padding(.bottom, 4)
+                } else {
+                    HStack(spacing: 8) {
+                        controllerSymbol(state.symbol)
+                        Text(verbatim: state.label)
+                            .uiFont(.sender, weight: .medium)
+                            .foregroundStyle(Palette.text)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 8)
+                            .accessibilityIdentifier("terminal.controlLabel")
+                        Button(action: onTakeControl) {
+                            Text(verbatim: state.actionLabel)
+                                .uiFont(.subbody, weight: .semibold)
+                                .foregroundStyle(Palette.accentText)
+                                .lineLimit(1)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .layoutPriority(1)
+                        .accessibilityIdentifier("terminal.takeControl")
+                    }
+                    .padding(.leading, 16)
+                    .padding(.trailing, 4)
+                    .frame(minHeight: 44)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Palette.panel, ignoresSafeAreaEdges: [])
+            .overlay(alignment: .top) {
+                Rectangle().fill(Palette.line).frame(height: 1)
+            }
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(Palette.line).frame(height: 1)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("terminal.controlRow")
+        }
+    }
+
+    private func controllerSymbol(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .uiScaledFont(15, weight: .regular, relativeTo: .subheadline)
+            .foregroundStyle(Palette.secondary)
+            .frame(minWidth: iconSize)
+            .accessibilityHidden(true)
+    }
 }
 
 struct TerminalGrid: Equatable {
