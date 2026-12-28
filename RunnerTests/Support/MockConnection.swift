@@ -223,6 +223,7 @@ actor MockConnection: CompanionConnection {
         case .deleteProject: return try value(Companion.DeleteProjectResult(archivedMissions: [], archivedSessions: []))
         case .crew(let request): return try value(resolveCrewDetail(request.crew))
         case .role(let request): return try value(resolveRoleDetail(request.role))
+        case .feed(let request) where feeds[request.mission] != nil: return try value(feeds[request.mission]!)
         case .folders(let request):
             let key = request.path ?? homeDirectory
             let page = folderPages[key] ?? .init(path: key, parent: "/Users", folders: [])
