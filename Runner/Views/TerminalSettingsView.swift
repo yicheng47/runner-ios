@@ -107,16 +107,6 @@ struct TerminalSettingsView: View {
 
                 SettingsSeparator()
 
-                SettingsControlRow(title: AppLocale.string("Typing"), subtitle: AppLocale.string("Draft holds keys until Send"), symbol: "character.cursor.ibeam", stackAtLargeText: true) {
-                    SettingsSegmentedControl(
-                        options: TerminalTypingMode.allCases,
-                        selection: $store.preferences.typing,
-                        label: \.title
-                    )
-                }
-
-                SettingsSeparator()
-
                 SettingsControlRow(title: AppLocale.string("Keyboard on open"), subtitle: AppLocale.string("Show it when a session opens"), symbol: "keyboard") {
                     Toggle("Keyboard on open", isOn: $store.preferences.keyboardOnOpen)
                         .labelsHidden()

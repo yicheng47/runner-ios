@@ -20,6 +20,7 @@ struct CompanionContractTests {
     close stop mark_viewed resume restart fork rename archive pin stop_mission resume_mission link_mission unlink_mission
     catalog crew role start_chat start_chat_role start_chat_minimal start_mission start_shell move layout layout_split unknown_field_start_chat
     create_project delete_project folders
+    upload_start upload_start_unbound upload_chunk upload_cancel terminal_paste_uploads post_uploads attachment_fetch
     """.split(whereSeparator: \.isWhitespace).map(String.init))
     private let compatibility = ["start_chat_minimal": "start_chat", "unknown_field_start_chat": "start_chat", "unknown_field": "hello", "unknown_field_status_id": "status",
                                  "unknown_fields_resized_you": "resized", "unknown_fields_resized_desktop": "resized_desktop",
@@ -28,7 +29,7 @@ struct CompanionContractTests {
     @Test func everyCopiedGoldenRoundTrips() throws {
         let files = try FileManager.default.contentsOfDirectory(at: CompanionFixtures.directory, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "json" && !["channel", "cpace-b3"].contains($0.deletingPathExtension().lastPathComponent) }
-        #expect(files.count == 102)
+        #expect(files.count == 113)
         for file in files {
             let name = file.deletingPathExtension().lastPathComponent
             let baseline = compatibility[name] ?? name
@@ -518,5 +519,31 @@ struct CompanionContractTests {
         #expect(reopenJSON == .object(["type": .string("reopenQuestion"), "id": .integer(72), "mission": .string("m1"), "question": .string("q1")]))
         #expect(try dismissJSON.decode(Companion.ClientMessage.self) == dismissReq)
         #expect(try reopenJSON.decode(Companion.ClientMessage.self) == reopenReq)
+    }
+}
+
+extension CompanionContractTests {
+    @Test func photoFeaturesAndTypedResults() throws {
+        let cases: [(Set<String>, Set<String>)] = [
+            (["post"], ["post"]),
+            (["upload", "terminalPasteUploads"], ["upload_start", "upload_cancel", "upload_chunk", "terminal_paste_uploads"]),
+            (["postAttachments"], ["attachment_fetch"]),
+            (["postAttachments", "post", "upload"], ["post", "post_uploads", "attachment_fetch", "upload_start", "upload_cancel", "upload_chunk"]),
+            (["postAttachments", "post", "upload", "terminalPasteUploads"], ["post", "post_uploads", "attachment_fetch", "upload_start", "upload_cancel", "upload_chunk", "terminal_paste_uploads"])
+        ]
+        for (features, allowed) in cases {
+            for name in cases.last!.1 {
+                let message = try CompanionFixtures.client(name)
+                #expect(message.supported(by: features) == allowed.contains(name))
+                #expect(message.uploadTimeout == (name != "attachment_fetch" && name != "post"))
+            }
+        }
+        func roundTrip<T: Codable>(_ name: String, _ type: T.Type) throws {
+            guard case .result(let message) = try CompanionFixtures.host(name) else { Issue.record("Missing result"); return }
+            #expect(try CompanionFixtures.json(message.result.decode(type)) == message.result)
+        }
+        try roundTrip("result_upload_start", Companion.UploadStartResult.self)
+        try roundTrip("result_terminal_paste_uploads", Companion.TerminalPasteUploadsResult.self)
+        try roundTrip("result_attachment_fetch", Companion.AttachmentFetchResult.self)
     }
 }

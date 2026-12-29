@@ -36,9 +36,11 @@ struct LocalizationTests {
         let enPlist = try infoPlistStrings(for: "en")
         let zhPlist = try infoPlistStrings(for: "zh-Hans")
 
-        #expect(enPlist["NSCameraUsageDescription"] == "Runner uses the camera to scan pairing QR codes from your computer.")
+        #expect(enPlist["NSCameraUsageDescription"] == "Runner uses the camera to scan pairing QR codes and take photos to send to your computer.")
+        #expect(enPlist["NSPhotoLibraryAddUsageDescription"] == "Runner saves photos from Mission Feed to your photo library.")
+        #expect(zhPlist["NSPhotoLibraryAddUsageDescription"] == "Runner 会将任务动态中的照片保存到你的照片图库。")
         #expect(enPlist["NSLocalNetworkUsageDescription"] == "Runner connects directly to your computers on the local network.")
-        #expect(zhPlist["NSCameraUsageDescription"] == "Runner 需要使用相机扫描电脑上的配对二维码。")
+        #expect(zhPlist["NSCameraUsageDescription"] == "Runner 需要使用相机扫描配对二维码和拍摄要发送到电脑的照片。")
         #expect(zhPlist["NSLocalNetworkUsageDescription"] == "Runner 通过局域网直接连接你的电脑。")
     }
 
@@ -718,10 +720,10 @@ struct LocalizationTests {
         #expect(jsonString.contains(#""XL""#))
         #expect(try decoder.decode(AppearancePreferences.self, from: encodedAppearance) == appearance)
 
-        let terminalPrefs = TerminalPreferences(cursorStyle: .underline, typing: .draft)
+        let terminalPrefs = TerminalPreferences(cursorStyle: .underline)
         let encodedTerminal = try AppLocale.$override.withValue(Self.zhHans) { try encoder.encode(terminalPrefs) }
         let terminalJSON = try #require(String(data: encodedTerminal, encoding: .utf8))
-        #expect(terminalJSON.contains(#""Draft""#))
+        #expect(!terminalJSON.contains("typing"))
         #expect(terminalJSON.contains(#""Underline""#))
         #expect(try decoder.decode(TerminalPreferences.self, from: encodedTerminal) == terminalPrefs)
 
@@ -733,8 +735,6 @@ struct LocalizationTests {
             #expect(UITextSizePreset.default.rawValue == "Default" && UITextSizePreset.default.title == "默认")
             #expect(UITextSizePreset.large.rawValue == "Large" && UITextSizePreset.large.title == "大")
             #expect(UITextSizePreset.extraLarge.rawValue == "XL" && UITextSizePreset.extraLarge.title == "超大")
-            #expect(TerminalTypingMode.live.rawValue == "Live" && TerminalTypingMode.live.title == "实时")
-            #expect(TerminalTypingMode.draft.rawValue == "Draft" && TerminalTypingMode.draft.title == "草稿")
             #expect(TerminalCursorShape.block.rawValue == "Block" && TerminalCursorShape.block.title == "方块")
             #expect(TerminalCursorShape.bar.rawValue == "Bar" && TerminalCursorShape.bar.title == "竖线")
             #expect(TerminalCursorShape.underline.rawValue == "Underline" && TerminalCursorShape.underline.title == "下划线")
@@ -871,7 +871,17 @@ struct LocalizationTests {
     // MARK: - Narrow 375 pt XL + Accessibility Dynamic Type layout regressions (zh-Hans)
 
     @MainActor
-    @Test func narrowLargeTextLayoutsKeepSignInPendingBarComposerAndComposePanelReadable() async throws {
+    @Test func narrowLargeTextSignInLayout() async throws {
+        try await checkNarrowLayout(signIn: true)
+    }
+
+    @MainActor
+    @Test func narrowLargeTextPendingBarComposerAndComposePanelLayouts() async throws {
+        try await checkNarrowLayout(signIn: false)
+    }
+
+    @MainActor
+    private func checkNarrowLayout(signIn: Bool) async throws {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previousKey = scene.keyWindow
         let window = UIWindow(windowScene: scene)
@@ -947,7 +957,7 @@ struct LocalizationTests {
             return predicate()
         }
 
-        try await AppLocale.$override.withValue(Self.zhHans) {
+        func checkSignIn() async throws {
             // 1. SignInView at 375 pt + XL + AX1 scrolls cleanly and never overlaps the navigation bar.
             let signInDomain = "signin-layout-\(UUID().uuidString.lowercased())"
             let signInSuite = "SignInLayoutTests.\(UUID().uuidString)"
@@ -992,6 +1002,12 @@ struct LocalizationTests {
                     && findA11y(identifier: "signIn.instructions", in: window) != nil
                     && findA11y(identifier: "signIn.alternateDevice", in: window) != nil
             })
+            if let navBar = findNavBar(in: window) {
+                _ = await waitFor {
+                    guard let title = findA11y(identifier: "signIn.title", in: window) else { return false }
+                    return frame(of: title).minY >= navBar.convert(navBar.bounds, to: window).maxY - 1
+                }
+            }
             #expect(findScrollView(in: window) != nil, "SignInView must scroll at large text sizes")
             let titleFrame = frame(of: try #require(findA11y(identifier: "signIn.title", in: window)))
             let instructionsFrame = frame(of: try #require(findA11y(identifier: "signIn.instructions", in: window)))
@@ -1004,6 +1020,10 @@ struct LocalizationTests {
             #expect(titleFrame.maxX <= 375.5 && instructionsFrame.maxX <= 375.5)
             #expect(instructionsFrame.height > 45, "Timed instructions must wrap instead of compressing to a single ellipsized line")
             #expect(sameCodeFrame.height > 30 && altDeviceFrame.height > 30)
+        }
+
+        try await AppLocale.$override.withValue(Self.zhHans) {
+            if signIn { return try await checkSignIn() }
 
             // 2. MissionView pending bar and composer at 375 pt + XL + AX1 and AX5 keep Jump and composer controls inside bounds.
             let mac = MockData.mac
@@ -1051,7 +1071,7 @@ struct LocalizationTests {
                     findA11y(identifier: "mission.askJump", in: window) != nil
                         && findA11y(identifier: "mission.recipient", in: window) != nil
                         && findA11y(identifier: "mission.message", in: window) != nil
-                        && findA11y(identifier: "mission.send", in: window) != nil
+                        && findA11y(identifier: "mission.send", in: window) == nil
                 }, "Expected pending bar Jump button and composer at \(dt)")
 
                 let prevFrame = frame(of: try #require(findA11y(identifier: "mission.askPrev", in: window)))
@@ -1063,13 +1083,28 @@ struct LocalizationTests {
 
                 let recipientFrame = frame(of: try #require(findA11y(identifier: "mission.recipient", in: window)))
                 let messageFrame = frame(of: try #require(findA11y(identifier: "mission.message", in: window)))
-                let sendFrame = frame(of: try #require(findA11y(identifier: "mission.send", in: window)))
-                #expect(recipientFrame.minX >= 0 && recipientFrame.maxX <= 375.5 && recipientFrame.height <= 70)
-                #expect(messageFrame.minX >= 0 && messageFrame.maxX <= 375.5 && messageFrame.width >= 260, "Stacked composer input must keep readable width at \(dt)")
-                #expect(messageFrame.minY >= recipientFrame.maxY - 1, "Composer input must stack below recipient row at \(dt)")
-                #expect(messageFrame.maxY - recipientFrame.minY <= 145, "Stacked composer must stay compact enough to remain visible above QuickType at \(dt)")
-                #expect(sendFrame.maxX <= 375.5 && sendFrame.width <= 60)
+                #expect(recipientFrame.minX >= 0 && recipientFrame.maxX <= 375.5 && recipientFrame.height >= 44)
+                #expect(messageFrame.minX >= recipientFrame.maxX - 1 && messageFrame.maxX <= 375.5)
+                #expect(messageFrame.width >= 240, "The empty pill leaves room to type at \(dt)")
             }
+
+            let mission = try #require(missionAccount.hosts.mission(missionID))
+            let composer = MissionComposer()
+            composer.address(mission.slots.first)
+            composer.message = "请看这张截图。\n请比较第二张。"
+            window.rootViewController = UIHostingController(rootView:
+                MissionComposerBar(mission: mission, host: host, store: missionAccount.hosts, composer: composer,
+                                   composing: .constant(false), onConfirmedSend: { _ in })
+                    .frame(width: 359)
+                    .environment(\.locale, Self.zhHans)
+            )
+            try #require(await waitFor { findA11y(identifier: "mission.send", in: window) != nil })
+            let plus = frame(of: try #require(findA11y(identifier: "mission.recipient", in: window)))
+            let send = frame(of: try #require(findA11y(identifier: "mission.send", in: window)))
+            let editor = frame(of: try #require(findA11y(identifier: "mission.message", in: window)))
+            #expect(plus.width >= 44 && send.width >= 44 && abs(plus.midY - send.midY) <= 1)
+            #expect(abs(plus.minX - (375 - send.maxX)) <= 1)
+            #expect(editor.minX >= plus.maxX && editor.maxX <= send.minX && editor.width > 90)
 
             // 3. TerminalComposePanel at 375 pt + XL + AX1 and AX5 stacks the Return hint full-width above Cancel and Send,
             // and expands the Send capsule to enclose its scaled text glyphs cleanly even under constrained height.

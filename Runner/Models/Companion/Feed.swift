@@ -34,21 +34,27 @@ extension Companion {
         var ts: String
         var from: String
         var to: [String]
+        var attachmentCount: UInt32?
+        var attachments: [FeedAttachment]?
         var content: FeedContent
 
-        private enum Keys: String, CodingKey { case id, ts, from, to }
+        private enum Keys: String, CodingKey { case id, ts, from, to, attachmentCount, attachments }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: Keys.self)
             id = try c.decode(String.self, forKey: .id)
             ts = try c.decode(String.self, forKey: .ts)
             from = try c.decode(String.self, forKey: .from)
             to = try c.decode([String].self, forKey: .to)
+            attachmentCount = try c.decodeIfPresent(UInt32.self, forKey: .attachmentCount)
+            attachments = try c.decodeIfPresent([FeedAttachment].self, forKey: .attachments)
             content = try FeedContent(from: decoder)
         }
         func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: Keys.self)
             try c.encode(id, forKey: .id); try c.encode(ts, forKey: .ts)
             try c.encode(from, forKey: .from); try c.encode(to, forKey: .to)
+            try c.encodeIfPresent(attachmentCount, forKey: .attachmentCount)
+            try c.encodeIfPresent(attachments, forKey: .attachments)
             try content.encode(to: encoder)
         }
     }
@@ -193,7 +199,7 @@ extension Companion {
                 }
             } catch {}
             var fields = try [String: JSONValue](from: decoder)
-            for key in ["id", "ts", "from", "to"] { fields.removeValue(forKey: key) }
+            for key in ["id", "ts", "from", "to", "attachments", "attachmentCount"] { fields.removeValue(forKey: key) }
             self = .unknown(.object(fields))
         }
         func encode(to encoder: Encoder) throws {

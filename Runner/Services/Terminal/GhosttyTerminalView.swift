@@ -99,6 +99,7 @@ struct GhosttyTerminalView: UIViewRepresentable {
     let canInput: Bool
     var isVisible = true
     var openURL: @MainActor (URL) -> Void = { UIApplication.shared.open($0) }
+    var onSystemPaste: (() -> Void)?
     var onBeforePaste: () -> Void = {}
     var onPinchFontSize: (Int) -> Void = { _ in }
     var onGrid: (TerminalGrid) -> Void = { _ in }
@@ -109,6 +110,7 @@ struct GhosttyTerminalView: UIViewRepresentable {
         style: TerminalMetricsStyle,
         isVisible: Bool = true,
         openURL: @escaping @MainActor (URL) -> Void = { UIApplication.shared.open($0) },
+        onSystemPaste: (() -> Void)? = nil,
         onBeforePaste: @escaping () -> Void = {},
         onPinchFontSize: @escaping (Int) -> Void = { _ in },
         onGrid: @escaping (TerminalGrid) -> Void = { _ in }
@@ -121,6 +123,7 @@ struct GhosttyTerminalView: UIViewRepresentable {
         canInput = service.canInput
         self.isVisible = isVisible
         self.openURL = openURL
+        self.onSystemPaste = onSystemPaste
         self.onBeforePaste = onBeforePaste
         self.onPinchFontSize = onPinchFontSize
         self.onGrid = onGrid
@@ -153,6 +156,7 @@ struct GhosttyTerminalView: UIViewRepresentable {
         context.coordinator.openURL = openURL
         context.coordinator.onBeforePaste = onBeforePaste
         let view = context.coordinator.makeViewport(style: style)
+        view.renderer.onSystemPaste = onSystemPaste
         view.onPinchFontSize = onPinchFontSize
         return view
     }
@@ -163,6 +167,7 @@ struct GhosttyTerminalView: UIViewRepresentable {
         context.coordinator.update(style: style, theme: theme, visible: isVisible, onGrid: onGrid)
         let coordinator = context.coordinator
         view.onTap = { [weak coordinator] point in _ = coordinator?.click(at: point) }
+        view.renderer.onSystemPaste = onSystemPaste
         view.onPinchFontSize = onPinchFontSize
     }
     static func dismantleUIView(_ view: GhosttyViewport, coordinator: Coordinator) {
@@ -935,6 +940,7 @@ final class GhosttyViewport: UIView, UIScrollViewDelegate, UIGestureRecognizerDe
 final class DisplayTerminalView: UITerminalView, UIScrollViewDelegate {
     var readText: (() -> String?)?
     var canPaste: () -> Bool = { false }
+    var onSystemPaste: (() -> Void)?
     var onPaste: ((String) -> Void)?
     var onLongPressBegan: (() -> Void)?
     var onScroll: ((Int, CGPoint) -> Void)?
@@ -1271,6 +1277,7 @@ final class DisplayTerminalView: UITerminalView, UIScrollViewDelegate {
     override func paste(_ sender: Any?) {
         let allowed = canPaste()
         clearTouchSelection()
+        if allowed, let onSystemPaste { onSystemPaste(); return }
         guard allowed, let text = UIPasteboard.general.string, !text.isEmpty else { return }
         onPaste?(text)
     }

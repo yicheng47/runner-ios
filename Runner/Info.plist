@@ -47,9 +47,11 @@
 		</dict>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Runner uses the camera to scan pairing QR codes from your computer.</string>
+	<string>Runner uses the camera to scan pairing QR codes and take photos to send to your computer.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Runner connects directly to your computers on the local network.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Runner saves photos from Mission Feed to your photo library.</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>JetBrainsMono-Regular.ttf</string>

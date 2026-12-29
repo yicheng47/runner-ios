@@ -8,7 +8,9 @@ struct TerminalKeyboardChrome: View {
     var answering = false
     @Binding var navigation: TerminalKeyLayer
     @Binding var modifiers: TerminalInputModifiers
-    let onPencil: () -> Void
+    var sources: PhotoSources?
+    var onPhotos: (([PhotoInput]) -> Void)?
+    let onDraft: () -> Void
     let onLive: () -> Void
     let onToggleKeyboard: () -> Void
     let onKey: (TerminalInputKey) -> Void
@@ -53,11 +55,19 @@ struct TerminalKeyboardChrome: View {
     }
     @ViewBuilder private func end(_ end: TerminalInputState.End) -> some View {
         switch end {
-        case .pencil:
-            Button(action: onPencil) {
-                Image(systemName: "pencil.line").foregroundStyle(Palette.text)
-                    .frame(width: 40, height: 38).background(Palette.raised, in: Capsule())
-            }.accessibilityLabel("Write a draft").frame(height: 44)
+        case .add:
+            let plus = Image(systemName: "plus").foregroundStyle(Palette.text)
+                .frame(width: 38, height: 38).background(Palette.raised, in: Circle())
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+            if let sources, !answering {
+                Menu {
+                    Button("Write a draft", systemImage: "square.and.pencil", action: onDraft)
+                    Divider()
+                    PhotoSourceButtons(sources: sources, limit: PreparedPhoto.maxCount)
+                } label: { plus }.accessibilityLabel("Add")
+            } else {
+                Button(action: onDraft) { plus }.accessibilityLabel("Write a draft")
+            }
         case .live:
             Button(action: onLive) {
                 Text("Live").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.secondary)
@@ -96,7 +106,7 @@ struct TerminalKeyboardChrome: View {
     }
     private var paste: some View {
         // iOS's own paste button drew as an empty box on a phone, so this reads the clipboard itself.
-        Button { if let text = UIPasteboard.general.string { onPaste(text) } } label: {
+        Button { if !PhotoInput.pasteImage(onPhotos), let text = UIPasteboard.general.string { onPaste(text) } } label: {
             Image(systemName: "doc.on.clipboard").frame(maxWidth: .infinity).frame(height: 44).contentShape(Rectangle())
         }.accessibilityLabel("Paste")
     }
@@ -196,6 +206,11 @@ struct TerminalComposePanel: View {
     let handle: TerminalComposeHandle
     var autoFocus = true
     let canSend: Bool
+    var sources: PhotoSources?
+    var photosEnabled = true
+    var onPhotos: (([PhotoInput]) -> Void)?
+    var selection: NSRange?
+    var onSelection: ((NSRange) -> Void)?
     var onFocusChange: (Bool) -> Void = { _ in }
     let onCancel: () -> Void
     let onSend: () -> Void
@@ -233,32 +248,31 @@ struct TerminalComposePanel: View {
         .accessibilityLabel("Send compose draft")
         .accessibilityIdentifier("terminal.compose.send")
 
-        let hint = Text("Pastes as one block, then Return")
+        let hint = Text("Pastes, then Return")
             .font(.caption)
             .foregroundStyle(Palette.secondary)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("terminal.compose.hint")
 
         VStack(alignment: .leading, spacing: 8) {
-            TerminalComposeEditor(text: $draft, prose: prose, handle: handle, autoFocus: autoFocus, onFocusChange: onFocusChange, onMarkedTextChange: { hasMarkedText = $0 }).padding(.horizontal, 4).frame(height: 62)
+            TerminalComposeEditor(text: $draft, prose: prose, handle: handle, autoFocus: autoFocus, onPhotos: onPhotos, selection: selection, onSelection: onSelection, onFocusChange: onFocusChange, onMarkedTextChange: { hasMarkedText = $0 }).padding(.horizontal, 4).frame(height: 62)
                 .background(Palette.raised, in: RoundedRectangle(cornerRadius: 12))
             if dynamicTypeSize.isAccessibilitySize {
                 hint.frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 12) {
-                    cancelButton
-                    Spacer(minLength: 8)
-                    sendButton
-                }
-                .buttonStyle(.plain)
-            } else {
-                HStack(spacing: 12) {
-                    cancelButton
-                    hint.lineLimit(2).minimumScaleFactor(0.85)
-                    Spacer(minLength: 0)
-                    sendButton
-                }
-                .buttonStyle(.plain)
             }
+            HStack(spacing: 12) {
+                if let sources {
+                    Menu { PhotoSourceButtons(sources: sources, limit: PreparedPhoto.maxCount) } label: {
+                        Image(systemName: "plus").foregroundStyle(Palette.accent).frame(width: 36, height: 36)
+                            .background(Palette.accentTint, in: Circle()).frame(width: 44, height: 44)
+                    }.accessibilityLabel("Add photos").disabled(!photosEnabled).opacity(photosEnabled ? 1 : 0.45)
+                }
+                cancelButton
+                if !dynamicTypeSize.isAccessibilitySize { hint.lineLimit(2).minimumScaleFactor(0.85) }
+                Spacer(minLength: 0)
+                sendButton
+            }
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -279,6 +293,9 @@ struct TerminalComposeEditor: UIViewRepresentable {
     let prose: Bool
     let handle: TerminalComposeHandle
     var autoFocus = true
+    var onPhotos: (([PhotoInput]) -> Void)?
+    var selection: NSRange?
+    var onSelection: ((NSRange) -> Void)?
     var onFocusChange: (Bool) -> Void = { _ in }
     var onMarkedTextChange: (Bool) -> Void = { _ in }
     func makeCoordinator() -> Coordinator {
@@ -289,6 +306,7 @@ struct TerminalComposeEditor: UIViewRepresentable {
         view.prose = prose
         view.autoFocusOnMount = autoFocus
         view.text = text
+        if let selection, NSMaxRange(selection) <= text.utf16.count { view.selectedRange = selection }
         view.delegate = context.coordinator
         view.onMarkedTextEnded = { [weak coordinator = context.coordinator, weak view] in
             guard let coordinator, let view else { return }
@@ -304,6 +322,8 @@ struct TerminalComposeEditor: UIViewRepresentable {
     func updateUIView(_ view: TerminalComposeTextView, context: Context) {
         let _ = context.environment.locale
         handle.editor = view
+        view.onPhotos = onPhotos
+        context.coordinator.onSelection = onSelection
         context.coordinator.text = $text
         context.coordinator.onFocusChange = onFocusChange
         context.coordinator.onMarkedTextChange = onMarkedTextChange
@@ -319,6 +339,7 @@ struct TerminalComposeEditor: UIViewRepresentable {
         }
     }
     final class Coordinator: NSObject, UITextViewDelegate {
+        var onSelection: ((NSRange) -> Void)?
         var text: Binding<String>
         var onFocusChange: (Bool) -> Void
         var onMarkedTextChange: (Bool) -> Void
@@ -379,6 +400,7 @@ struct TerminalComposeEditor: UIViewRepresentable {
             }
         }
         func textViewDidChangeSelection(_ textView: UITextView) {
+            if textView.markedTextRange == nil { onSelection?(textView.selectedRange) }
             guard lastHasMarkedText, textView.markedTextRange == nil else { return }
             syncAfterMarkedTextEnded(textView)
         }
@@ -398,7 +420,30 @@ struct TerminalComposeEditor: UIViewRepresentable {
 }
 
 /// SwiftUI's TextEditor cannot turn off UIKit's smart punctuation, which would change the bytes of a command.
-final class TerminalComposeTextView: UITextView {
+class PhotoTextView: UITextView {
+    var onPhotos: (([PhotoInput]) -> Void)?
+    var locked = false
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if locked { return false }
+        if action == #selector(paste(_:)), onPhotos != nil { return true }
+        return super.canPerformAction(action, withSender: sender)
+    }
+    override func insertText(_ text: String) {
+        if !locked { super.insertText(text) }
+    }
+    override func deleteBackward() {
+        if !locked { super.deleteBackward() }
+    }
+    override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+        if !locked { super.setMarkedText(markedText, selectedRange: selectedRange) }
+    }
+    override func paste(_ sender: Any?) {
+        guard !locked, !PhotoInput.pasteImage(onPhotos) else { return }
+        super.paste(sender)
+    }
+}
+
+final class TerminalComposeTextView: PhotoTextView {
     var autoFocusOnMount = true
     var onMarkedTextEnded: (() -> Void)?
     private var appliedTheme: TerminalThemeID?
@@ -458,5 +503,46 @@ final class TerminalComposeTextView: UITextView {
             guard let self, self.window != nil, self.autoFocusOnMount else { return }
             self.becomeFirstResponder()
         }
+    }
+}
+
+struct TerminalPhotoReview: View {
+    let draft: PhotoDraft
+    let sources: PhotoSources
+    let destination: String
+    let eligible: Bool
+    let unsupported: Bool
+    let paste: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label(destination, systemImage: "desktopcomputer").lineLimit(1)
+                Text(draft.items.count == 1 ? AppLocale.string("1 photo · \(PreparedPhoto.size(draft.total))") :
+                     AppLocale.string("\(draft.items.count) photos · \(PreparedPhoto.size(draft.total))"))
+                    .foregroundStyle(Palette.secondary).fixedSize(horizontal: true, vertical: false)
+            }.font(.subheadline)
+            PhotoTray(draft: draft, sources: eligible ? sources : nil)
+            if unsupported { Text("Update Runner on this computer to paste photos.").font(.caption) }
+            PhotoTransferStatus(draft: draft, terminal: true)
+            if !draft.locked {
+                HStack(spacing: 8) {
+                    Button("Cancel") { draft.discard() }.foregroundStyle(Palette.secondary).frame(minHeight: 44)
+                    Spacer(minLength: 0)
+                    if !draft.unconfirmed {
+                        Text("No automatic Return").font(.caption).foregroundStyle(Palette.secondary)
+                        Button(action: paste) {
+                            Text(draft.failure == nil ? AppLocale.string("Paste photos") : AppLocale.string("Retry"))
+                                .font(.subheadline.bold()).foregroundStyle(Palette.accentInk)
+                                .padding(.horizontal, 14).frame(minHeight: 36)
+                                .background(Palette.accent, in: Capsule()).frame(minHeight: 44)
+                        }.disabled(!eligible || !draft.ready).opacity(eligible && draft.ready ? 1 : 0.45)
+                            .accessibilityIdentifier("terminal.photos.paste")
+                    }
+                }.buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8).background(Palette.panel)
+        .accessibilityElement(children: .contain).accessibilityLabel("Review photos")
     }
 }

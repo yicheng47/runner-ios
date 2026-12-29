@@ -26,19 +26,19 @@
       }
     },
     "NSCameraUsageDescription" : {
-      "comment" : "Permission prompt shown when scanning a pairing QR code",
+      "comment" : "Camera permission for pairing and taking photos",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Runner uses the camera to scan pairing QR codes from your computer."
+            "value" : "Runner uses the camera to scan pairing QR codes and take photos to send to your computer."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Runner 需要使用相机扫描电脑上的配对二维码。"
+            "value" : "Runner 需要使用相机扫描配对二维码和拍摄要发送到电脑的照片。"
           }
         }
       }
@@ -57,6 +57,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Runner 通过局域网直接连接你的电脑。"
+          }
+        }
+      }
+    },
+    "NSPhotoLibraryAddUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Runner saves photos from Mission Feed to your photo library."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Runner 会将任务动态中的照片保存到你的照片图库。"
           }
         }
       }

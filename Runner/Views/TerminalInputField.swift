@@ -9,6 +9,8 @@ struct TerminalInputProxy: UIViewRepresentable {
     let focused: Bool
     var yielding = false
     let allowed: Bool
+    var paused = false
+    var onPhotos: (([PhotoInput]) -> Void)?
     let appearance: UIKeyboardAppearance
     let modifierArmed: () -> Bool
     let onInput: ([UInt8]) -> Void
@@ -27,6 +29,8 @@ struct TerminalInputProxy: UIViewRepresentable {
     }
     func updateUIView(_ view: TerminalKeyboardResponder, context: Context) {
         handle.responder = view
+        view.paused = paused
+        view.onPhotos = onPhotos
         view.inputAllowed = allowed
         view.modifierArmed = modifierArmed
         view.onInput = onInput
@@ -81,6 +85,8 @@ final class TerminalTextRange: UITextRange {
 
 /// The hidden first responder that takes the software and hardware keyboards. The Ghostty surface stays display-only.
 final class TerminalKeyboardResponder: UIView, UITextInput {
+    var paused = false
+    var onPhotos: (([PhotoInput]) -> Void)?
     var inputAllowed = false {
         didSet { if oldValue, !inputAllowed { cancelDraftOrContext() } }
     }
@@ -160,7 +166,7 @@ final class TerminalKeyboardResponder: UIView, UITextInput {
     }
 
     func insertText(_ text: String) {
-        guard inputAllowed else { return }
+        guard !paused, inputAllowed else { return }
         if document.draft != nil {
             if modifierArmed() {
                 deliverOwed()
@@ -184,7 +190,7 @@ final class TerminalKeyboardResponder: UIView, UITextInput {
         if document.endsLine { endContext() } else { typedChanged() }
     }
     func deleteBackward() {
-        guard inputAllowed else { return }
+        guard !paused, inputAllowed else { return }
         switch document.deleteBackward() {
         case .terminal:
             clearHeldCommitIfNeeded()
@@ -212,7 +218,7 @@ final class TerminalKeyboardResponder: UIView, UITextInput {
         if let edit = document.takeOwed() { send(edit.bytes) }
     }
     private func send(_ bytes: [UInt8]) {
-        if inputAllowed, !bytes.isEmpty { onInput?(bytes) }
+        if !paused, inputAllowed, !bytes.isEmpty { onInput?(bytes) }
     }
     private func synchronize(_ change: () -> Void) {
         inputDelegate?.textWillChange(self)
@@ -271,7 +277,7 @@ final class TerminalKeyboardResponder: UIView, UITextInput {
     }
 
     func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
-        guard inputAllowed else { return }
+        guard !paused, inputAllowed else { return }
         let starting = document.draft == nil
         if starting, document.text.contains(where: \.isNewline) {
             endContext()
@@ -282,7 +288,7 @@ final class TerminalKeyboardResponder: UIView, UITextInput {
         onDraft?(document.draft)
     }
     func unmarkText() {
-        guard inputAllowed, document.draft != nil else { return }
+        guard !paused, inputAllowed, document.draft != nil else { return }
         if modifierArmed() {
             deliverOwed()
             var draft: String?
@@ -301,13 +307,13 @@ final class TerminalKeyboardResponder: UIView, UITextInput {
     }
     var selectedTextRange: UITextRange? {
         get { TerminalTextRange(document.selection) }
-        set { if let range = newValue as? TerminalTextRange { document.select(range.range) } }
+        set { if !paused, let range = newValue as? TerminalTextRange { document.select(range.range) } }
     }
     func text(in range: UITextRange) -> String? {
         (range as? TerminalTextRange).flatMap { document.text(in: $0.range) }
     }
     func replace(_ range: UITextRange, withText text: String) {
-        guard inputAllowed, let range = range as? TerminalTextRange else { return }
+        guard !paused, inputAllowed, let range = range as? TerminalTextRange else { return }
         let marked = document.marked
         let clearsOutsideMarked = marked.map { marked in
             document.isValid(range.range) && !(range.range.location >= marked.location && NSMaxRange(range.range) <= NSMaxRange(marked))
@@ -419,13 +425,13 @@ final class TerminalKeyboardResponder: UIView, UITextInput {
     @objc(removeDictationResultPlaceholder:willInsertResult:) func removeDictationResultPlaceholder(_ placeholder: Any, willInsertResult: Bool) {}
 
     override func paste(_ sender: Any?) {
-        guard inputAllowed, let text = UIPasteboard.general.string else { return }
+        guard !paused, inputAllowed, !PhotoInput.pasteImage(onPhotos), let text = UIPasteboard.general.string else { return }
         cancelDraftOrContext()
         onPaste?(text)
     }
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        if action == #selector(forwardKey(_:)) { return inputAllowed && document.marked == nil }
-        if action == #selector(paste(_:)) { return inputAllowed }
+        if action == #selector(forwardKey(_:)) { return !paused && inputAllowed && document.marked == nil }
+        if action == #selector(paste(_:)) { return !paused && inputAllowed }
         return false
     }
     private static let cachedKeyCommands: [UIKeyCommand] = {
@@ -446,11 +452,11 @@ final class TerminalKeyboardResponder: UIView, UITextInput {
         }
     }()
     override var keyCommands: [UIKeyCommand]? {
-        guard inputAllowed, document.marked == nil else { return super.keyCommands }
+        guard !paused, inputAllowed, document.marked == nil else { return super.keyCommands }
         return Self.cachedKeyCommands
     }
     @objc func forwardKey(_ command: UIKeyCommand) {
-        guard inputAllowed, document.marked == nil, let input = command.input else { return }
+        guard !paused, inputAllowed, document.marked == nil, let input = command.input else { return }
         let key: TerminalInputKey
         switch input {
         case UIKeyCommand.inputEscape: key = .escape

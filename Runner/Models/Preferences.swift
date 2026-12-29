@@ -25,19 +25,6 @@ enum TerminalCursorShape: String, Codable, CaseIterable, Hashable, Identifiable,
     }
 }
 
-enum TerminalTypingMode: String, Codable, CaseIterable, Hashable, Identifiable, Sendable {
-    case live = "Live"
-    case draft = "Draft"
-
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .live: AppLocale.string(LocalizedStringResource("terminal.typing.live", defaultValue: "Live", comment: "Live terminal typing mode"))
-        case .draft: AppLocale.string(LocalizedStringResource("terminal.typing.draft", defaultValue: "Draft", comment: "Draft terminal typing mode"))
-        }
-    }
-}
-
 enum TerminalKeyRowKind: String, CaseIterable, Hashable, Identifiable, Sendable {
     case agents = "Agents"
     case shells = "Shells"
@@ -420,7 +407,6 @@ struct TerminalPreferences: Codable, Equatable, Sendable {
     var lineHeight: Double = 1.0
     var cursorStyle: TerminalCursorShape = .block
     var blinkingCursor: Bool = false
-    var typing: TerminalTypingMode = .live
     var keyboardOnOpen: Bool = false
     var keepAwake: Bool = true
     var agentKeys: [TerminalKeyRole] = TerminalKeyRole.defaultAgentKeys
@@ -434,7 +420,6 @@ struct TerminalPreferences: Codable, Equatable, Sendable {
         lineHeight: Double = 1.0,
         cursorStyle: TerminalCursorShape = .block,
         blinkingCursor: Bool = false,
-        typing: TerminalTypingMode = .live,
         keyboardOnOpen: Bool = false,
         keepAwake: Bool = true,
         agentKeys: [TerminalKeyRole] = TerminalKeyRole.defaultAgentKeys,
@@ -447,7 +432,6 @@ struct TerminalPreferences: Codable, Equatable, Sendable {
         self.lineHeight = Self.clampLineHeight(lineHeight)
         self.cursorStyle = cursorStyle
         self.blinkingCursor = blinkingCursor
-        self.typing = typing
         self.keyboardOnOpen = keyboardOnOpen
         self.keepAwake = keepAwake
         self.agentKeys = Self.normalizeKeyRow(agentKeys)
@@ -470,7 +454,6 @@ struct TerminalPreferences: Codable, Equatable, Sendable {
         lineHeight = Self.clampLineHeight(decodedLineHeight)
         cursorStyle = (try? container.decodeIfPresent(TerminalCursorShape.self, forKey: .cursorStyle)) ?? defaults.cursorStyle
         blinkingCursor = (try? container.decodeIfPresent(Bool.self, forKey: .blinkingCursor)) ?? defaults.blinkingCursor
-        typing = (try? container.decodeIfPresent(TerminalTypingMode.self, forKey: .typing)) ?? defaults.typing
         keyboardOnOpen = (try? container.decodeIfPresent(Bool.self, forKey: .keyboardOnOpen)) ?? defaults.keyboardOnOpen
         keepAwake = (try? container.decodeIfPresent(Bool.self, forKey: .keepAwake)) ?? defaults.keepAwake
         if let decodedAgents = try? container.decodeIfPresent([TerminalKeyRole].self, forKey: .agentKeys) {

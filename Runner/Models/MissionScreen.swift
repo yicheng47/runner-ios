@@ -101,26 +101,86 @@ struct MissionViewRow: Identifiable {
 }
 
 @MainActor @Observable final class MissionComposer {
-    var recipient: SlotID?
-    var message = ""
+    struct Recipient: Equatable {
+        let id: SlotID
+        let handle: String
+    }
+
+    private(set) var recipient: Recipient?
+    private(set) var unavailable = false
+    var message = "" {
+        didSet { if photos.items.isEmpty { photos.notice = nil } }
+    }
     var answer = ""
+    let photos = PhotoDraft()
+    var setAside = false
+
+    var caption: String { message.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var leadingHandle: String? {
+        guard recipient == nil, caption.hasPrefix("@") else { return nil }
+        return String(caption.dropFirst().prefix { !$0.isWhitespace && $0 != "," && $0 != ":" })
+    }
+    var hasContent: Bool { !caption.isEmpty || !photos.items.isEmpty }
+
+    func address(_ slot: DemoSlot?) {
+        guard !photos.locked, !photos.unconfirmed else { return }
+        if photos.items.isEmpty { photos.notice = nil }
+        if slot != nil, let leadingHandle {
+            var rest = message.drop(while: \.isWhitespace).dropFirst(1 + leadingHandle.count)
+            if rest.first == "," || rest.first == ":" { rest = rest.dropFirst() }
+            message = String(rest.drop(while: \.isWhitespace))
+        }
+        recipient = slot.map { Recipient(id: $0.id, handle: $0.handle) }
+        unavailable = false
+    }
+
+    func validRecipient(in slots: [DemoSlot]) -> Bool {
+        guard let recipient else { return leadingHandle == nil }
+        return !unavailable && slots.contains { $0.id == recipient.id && $0.handle == recipient.handle }
+    }
+
+    func rosterChanged(_ slots: [DemoSlot]) {
+        guard recipient != nil, !validRecipient(in: slots) else { return }
+        markRecipientUnavailable()
+    }
+
+    func markRecipientUnavailable() {
+        unavailable = true
+        photos.cancel(interrupted: true)
+    }
 
     func freeQuestion(in store: Hosts, mission: MissionID) -> DemoQuestion? {
-        guard let host = store.computer(mission.host),
-              host.activeFeatures.contains("answer"),
+        guard !photos.locked, !photos.unconfirmed || setAside,
+              let host = store.computer(mission.host), host.activeFeatures.contains("answer"),
               let question = store.openFreeQuestion(for: mission) else { return nil }
         return question
     }
+
+    func canPostPhotos(in store: Hosts, mission: MissionID) -> Bool {
+        guard let host = store.computer(mission.host), store.canAct(on: mission.host),
+              host.photoGeneration != nil, host.features.canPostPhotos,
+              !host.missionStopped(mission.local), !host.actingOnMission.contains(mission.local),
+              !host.archivingMissions.contains(mission.local),
+              host.overview?.missions.first(where: { $0.id == mission.local })?.state.effective == .running,
+              let current = store.mission(mission) else { return false }
+        return validRecipient(in: current.slots)
+    }
+
     func canSend(in store: Hosts, mission: MissionID) -> Bool {
         guard let host = store.computer(mission.host), store.canAct(on: mission.host), !host.missionStopped(mission.local), !host.actingOnMission.contains(mission.local), !host.archivingMissions.contains(mission.local) else { return false }
         if let question = freeQuestion(in: store, mission: mission) {
             return host.features.contains("answer") && !host.isMutatingQuestion(question.id.local) && !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
-        return host.features.contains("post") && !host.posting.contains(mission.local) && !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard host.features.contains("post"), !host.posting.contains(mission.local),
+              let current = store.mission(mission), validRecipient(in: current.slots) else { return false }
+        if photos.items.isEmpty { return !caption.isEmpty }
+        return photos.ready && canPostPhotos(in: store, mission: mission)
     }
+
     func send(in store: Hosts, mission: MissionID) async {
         _ = await submit(in: store, mission: mission)
     }
+
     func submit(in store: Hosts, mission: MissionID) async -> Bool {
         guard canSend(in: store, mission: mission) else { return false }
         if let question = freeQuestion(in: store, mission: mission) {
@@ -128,19 +188,33 @@ struct MissionViewRow: Identifiable {
             guard await store.answer(question.id, choice: draft) else { return false }
             if answer == draft { answer = "" }
             return true
-        } else {
-            let draft = message, target = recipient
-            guard await store.post(to: mission, text: draft, recipient: target) else { return false }
-            if message == draft, recipient == target {
-                message = ""; recipient = nil
-            }
-            return true
         }
+        let draft = message, target = recipient
+        if photos.items.isEmpty {
+            photos.notice = nil
+            guard await store.post(to: mission, text: draft, recipient: target?.id) else { return false }
+        } else {
+            guard let host = store.computer(mission.host), let generation = host.photoGeneration else { return false }
+            setAside = false
+            let sent = await host.postPhotos(photos, mission: mission.local, text: caption,
+                                             to: target.map { [$0.handle] } ?? [], generation: generation) { [self] in
+                host === store.computer(mission.host) && host.photoGeneration == generation &&
+                    recipient == target && message == draft && canPostPhotos(in: store, mission: mission)
+            }
+            guard sent else { return false }
+        }
+        if message == draft, recipient == target {
+            message = ""
+            recipient = nil
+            unavailable = false
+        }
+        return true
     }
 }
 
 @MainActor @Observable
 final class MissionFeedProjection {
+    let composer = MissionComposer()
     private(set) var events: [DemoFeedEvent] = []
     private(set) var openAsks: [DemoFeedEvent] = []
     private(set) var openAskIDs: [FeedID] = []
@@ -392,8 +466,8 @@ enum MissionFeedRowHeightEstimator {
         }
 
         let textWidth = max(80, clampedWidth - MissionFeedListLayout.rowHorizontalPadding * 2 - avatarSize - 10)
-        let lines = wrappedLineCount(event.text, textWidth: textWidth, fontSize: bodyFontSize)
-        return max(56, ceil(verticalPadding + 26 + CGFloat(lines) * bodyLineHeight))
+        let lines = event.text.isEmpty ? 0 : wrappedLineCount(event.text, textWidth: textWidth, fontSize: bodyFontSize)
+        return max(56, ceil(verticalPadding + 26 + CGFloat(lines) * bodyLineHeight + event.attachmentHeight))
     }
 
     static func wrappedLineCount(_ text: String, textWidth: CGFloat, fontSize: CGFloat) -> Int {

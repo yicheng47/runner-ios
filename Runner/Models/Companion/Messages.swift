@@ -16,6 +16,8 @@ extension Companion {
         var runnerVersion: String
         var platform: String
         var features: [String]
+        // Local channel identity travels with this welcome, never on the wire.
+        var channelGeneration: UInt64 = 0
         var lan: DirectEndpoint?
         var tailscale: DirectEndpoint?
         private enum CodingKeys: String, CodingKey { case version, name, runnerVersion, platform, features, lan, tailscale }
@@ -111,6 +113,7 @@ extension Companion {
     }
     struct PostRequest: Codable, Equatable, Sendable {
         var id: UInt64; var mission: String; var to: [String]; var text: String
+        var uploads: [String]? = nil
     }
     struct AttachRequest: Codable, Equatable, Sendable {
         var id: UInt64
@@ -245,6 +248,11 @@ extension Companion {
     enum ClientMessage: Codable, Equatable, Sendable, CustomStringConvertible {
         var description: String { "Companion.ClientMessage([redacted])" }
         case hello(Hello), overview(OverviewRequest), feed(FeedRequest)
+        case uploadStart(UploadStartRequest)
+        case uploadChunk(UploadChunkRequest)
+        case uploadCancel(UploadCancelRequest)
+        case terminalPasteUploads(TerminalPasteUploadsRequest)
+        case attachmentFetch(AttachmentFetchRequest)
         case follow(MissionRequest), unfollow(MissionRequest), answer(AnswerRequest), post(PostRequest)
         case dismissQuestion(QuestionRequest), reopenQuestion(QuestionRequest)
         case attach(AttachRequest), input(InputRequest), takeControl(ViewportRequest), viewport(ViewportRequest), detach(SessionRequest)
@@ -280,6 +288,11 @@ extension Companion {
             case "answer": self = .answer(try AnswerRequest(from: decoder))
             case "dismissQuestion": self = .dismissQuestion(try QuestionRequest(from: decoder))
             case "reopenQuestion": self = .reopenQuestion(try QuestionRequest(from: decoder))
+            case "uploadStart": self = .uploadStart(try UploadStartRequest(from: decoder))
+            case "uploadChunk": self = .uploadChunk(try UploadChunkRequest(from: decoder))
+            case "uploadCancel": self = .uploadCancel(try UploadCancelRequest(from: decoder))
+            case "terminalPasteUploads": self = .terminalPasteUploads(try TerminalPasteUploadsRequest(from: decoder))
+            case "attachmentFetch": self = .attachmentFetch(try AttachmentFetchRequest(from: decoder))
             case "post": self = .post(try PostRequest(from: decoder))
             case "attach": self = .attach(try AttachRequest(from: decoder))
             case "input": self = .input(try InputRequest(from: decoder))
@@ -326,6 +339,11 @@ extension Companion {
             case .answer(let v): type = "answer"; try v.encode(to: encoder)
             case .dismissQuestion(let v): type = "dismissQuestion"; try v.encode(to: encoder)
             case .reopenQuestion(let v): type = "reopenQuestion"; try v.encode(to: encoder)
+            case .uploadStart(let v): type = "uploadStart"; try v.encode(to: encoder)
+            case .uploadChunk(let v): type = "uploadChunk"; try v.encode(to: encoder)
+            case .uploadCancel(let v): type = "uploadCancel"; try v.encode(to: encoder)
+            case .terminalPasteUploads(let v): type = "terminalPasteUploads"; try v.encode(to: encoder)
+            case .attachmentFetch(let v): type = "attachmentFetch"; try v.encode(to: encoder)
             case .post(let v): type = "post"; try v.encode(to: encoder)
             case .attach(let v): type = "attach"; try v.encode(to: encoder)
             case .input(let v): type = "input"; try v.encode(to: encoder)

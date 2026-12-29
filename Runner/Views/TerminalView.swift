@@ -145,8 +145,12 @@ private struct TerminalPaneBody: View {
     var openURL: @MainActor (URL) -> Void = { UIApplication.shared.open($0) }
     @State private var keyboard = TerminalKeyboardHandle()
     @State private var compose = TerminalComposeHandle()
+    @State private var sources = PhotoSources()
+    @State private var pasted: String?
+    @State private var photoWarning: String?
     @State private var measuredGrid: TerminalGrid?
     @State private var isAppeared = false
+    @State private var photoPaneVisible = false
     @State private var modifiers = TerminalInputModifiers()
     @State private var navigation = TerminalKeyLayer.main
     @State private var input = TerminalInputState()
@@ -198,13 +202,13 @@ private struct TerminalPaneBody: View {
             GeometryReader { _ in
                 GhosttyTerminalView(service: service, output: service.output, style: TerminalMetricsStyle(preferences: store.preferences), isVisible: isVisible,
                     openURL: openURL,
-                    onBeforePaste: { keyboard.responder?.cancelDraftOrContext() },
+                    onSystemPaste: systemPaste,
                     onPinchFontSize: { store.preferences.setFontSize(Double($0)) }) { grid in
                     measuredGrid = grid
                     if isAppeared && layoutSettled { service.attach(columns: grid.columns, rows: grid.rows) }
                 }
             }.background(Palette.terminal).clipped()
-                .allowsHitTesting(!isArchiving && !isRevoked)
+                .allowsHitTesting(!isArchiving && !isRevoked && !reviewing)
                 .opacity(isRevoked ? 0.55 : 1)
                 .accessibilityElement(children: .contain).accessibilityLabel("Terminal output").accessibilityIdentifier("terminal.viewport")
                 .accessibilityHidden(isArchiving)
@@ -212,8 +216,21 @@ private struct TerminalPaneBody: View {
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: isArchiving)
             if let error = service.error { Text(error).uiFont(.badge).foregroundStyle(Palette.warning).padding(.horizontal, 12) }
             terminalState(service)
+            if let pasted {
+                Label(pasted, systemImage: "checkmark").font(.subheadline)
+                    .accessibilityIdentifier("terminal.photos.pasted")
+                    .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Palette.accentTint)
+                    .transition(.opacity)
+            }
+            if reviewing {
+                TerminalPhotoReview(draft: service.photos, sources: sources,
+                    destination: (store.host(session.id.host)?.name ?? "") + " · " + session.title,
+                    eligible: photoEligible, unsupported: unsupported, paste: deliverPhotos)
+            }
             if service.keepsInputPresented || stoppedAgent || isArchiving || attaching(service) { controls(service) }
-            TerminalInputProxy(handle: keyboard, focused: input.keyboardVisible && !input.drafting, yielding: input.drafting && input.draftFocused, allowed: service.keepsInputPresented && isVisible && !isArchiving,
+            TerminalInputProxy(handle: keyboard, focused: reviewing ? input.typing : input.keyboardVisible && !input.drafting,
+                yielding: !reviewing && input.drafting && input.draftFocused,
+                allowed: service.keepsInputPresented && isVisible && !isArchiving, paused: reviewing, onPhotos: addPhotos,
                 appearance: store.effectiveTheme.isLight ? .light : .dark,
                 modifierArmed: { modifiers.control || modifiers.alt },
                 onInput: { service.send(modifiers.consume($0), allowed: service.canInput) },
@@ -222,7 +239,7 @@ private struct TerminalPaneBody: View {
                 onCommitDraft: { service.holdCommittedDraft?($0) },
                 onPaste: { service.paste($0, allowed: service.canInput) },
                 onFocusGained: { input.focusChanged(true) },
-                onFocusLost: { input.focusChanged(false) })
+                onFocusLost: { if !reviewing && sources.request == nil { input.focusChanged(false) } })
                 .frame(width: 1, height: 1).clipped().accessibilityHidden(true)
             Color.clear.frame(height: reservedKeyboard(service))
         }
@@ -231,7 +248,18 @@ private struct TerminalPaneBody: View {
         .onAppear {
             isAppeared = true
         }
-        .onDisappear { isAppeared = false; layoutSettled = false; service.clearSelection?(); resetInput(); service.detach() }
+        .photoSources(sources, limit: service.photos.remaining, receive: addPhotos)
+        .alert("Photos unavailable", isPresented: Binding(get: { photoWarning != nil }, set: { if !$0 { photoWarning = nil } })) {
+            Button("OK") { photoWarning = nil }
+        } message: { Text(verbatim: photoWarning ?? "") }
+        .onChange(of: photoGeneration) { _, _ in interruptPhotos() }
+        .onChange(of: photoEligible) { _, eligible in if !eligible { interruptPhotos() } }
+        .task(id: pasted) {
+            guard pasted != nil else { return }
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { withAnimation { pasted = nil } }
+        }
+        .onDisappear { interruptPhotos(); isAppeared = false; layoutSettled = false; service.clearSelection?(); resetInput(); service.detach() }
         // A pushed screen's first layout isn't its last: live QA saw a re-entry attach at 23 rows and resize to 19 within 62 ms.
         .task {
             try? await Task.sleep(for: .milliseconds(150))
@@ -239,8 +267,9 @@ private struct TerminalPaneBody: View {
             layoutSettled = true
             if let measuredGrid { service.attach(columns: measuredGrid.columns, rows: measuredGrid.rows) }
         }
-        .onChange(of: isVisible) { _, visible in
-            if !visible { service.clearSelection?(); resetInput() }
+        .onChange(of: isVisible, initial: true) { _, visible in
+            photoPaneVisible = visible
+            if !visible { interruptPhotos(); pasted = nil; service.clearSelection?(); resetInput() }
         }
         .onChange(of: isArchiving) { _, archiving in
             if archiving { service.clearSelection?(); resetInput() }
@@ -250,7 +279,7 @@ private struct TerminalPaneBody: View {
         }
         .onChange(of: TerminalInputState.Gate(stopped: stoppedAgent || isArchiving, ready: service.canInput && isVisible && !isArchiving), initial: true) { old, new in
             if old.stopped != new.stopped { reservingKeyboard = true }
-            input.gateChanged(from: old, to: new, carried: carriedKeyboard?.wrappedValue, typingDefault: store.preferences.typing, keyboardOnOpen: store.preferences.keyboardOnOpen)
+            input.gateChanged(from: old, to: new, carried: carriedKeyboard?.wrappedValue, keyboardOnOpen: store.preferences.keyboardOnOpen)
             guard new.ready else { return }
             if !input.typing { reservingKeyboard = false }
             carriedKeyboard?.wrappedValue = input.typing
@@ -370,13 +399,79 @@ private struct TerminalPaneBody: View {
         }
     }
 
+    private var host: HostStore? { store.computer(session.id.host) }
+    private var reviewing: Bool { !service.photos.items.isEmpty }
+    private var photoGeneration: UInt64? { host?.photoGeneration }
+    private var answering: Bool {
+        session.kind != .shell && (host?.overview?.sessions[service.id]?.status.effective == .needsYou || session.state.needsYou)
+            && !stoppedAgent && !isArchiving
+    }
+    private var unsupported: Bool {
+        guard let host else { return false }
+        return (host.photoGeneration != nil || !host.lastFeatures.isEmpty) && !host.activeFeatures.canPastePhotos
+    }
+    private var photoEligible: Bool {
+        guard let host, host.state == .connected, host.features.canPastePhotos, host.photoGeneration != nil,
+              let current = host.overview?.sessions[service.id], !host.sessionStopped(service.id),
+              current.kind.effective == .shell || current.status.effective != .needsYou else { return false }
+        return service.canInput && !isArchiving && photoPaneVisible && isAppeared &&
+            session.id.local == service.id && host.owns(service)
+    }
+    private func interruptPhotos() {
+        sources.invalidate()
+        service.photos.cancel(interrupted: true)
+    }
+    private func addPhotos(_ inputs: [PhotoInput]) {
+        guard photoEligible, !service.photos.locked else {
+            photoWarning = unsupported ? AppLocale.string("Update Runner on this computer to paste photos.") :
+                AppLocale.string("Photos need control of a running terminal with no pending answer.")
+            return
+        }
+        guard inputs.count <= service.photos.remaining else {
+            photoWarning = AppLocale.string("Remove a photo first. The limit is 8.")
+            return
+        }
+        if let editor = compose.editor, input.drafting, !reviewing {
+            editor.unmarkText()
+            service.draft = editor.text
+            service.draftSelection = editor.selectedRange
+        }
+        modifiers = .init()
+        keyboard.responder?.cancelDraftOrContext()
+        service.photos.add(inputs)
+    }
+    private func deliverPhotos() {
+        guard photoEligible, let generation = photoGeneration, service.photos.ready else { return }
+        let count = service.photos.items.count
+        Task {
+            if await service.pastePhotos(generation: generation, eligible: { photoEligible && photoGeneration == generation }),
+               photoPaneVisible, isAppeared, photoGeneration == generation, host?.owns(service) == true {
+                pasted = PhotoDraft.pasted(count)
+            }
+        }
+    }
+    private func systemPaste() {
+        guard !reviewing, !PhotoInput.pasteImage(addPhotos), let text = UIPasteboard.general.string else { return }
+        pasteText(text)
+    }
+    private func pasteText(_ text: String) {
+        guard !reviewing else { return }
+        service.clearSelection?()
+        if input.drafting { compose.editor?.insertText(text); return }
+        keyboard.responder?.cancelDraftOrContext()
+        service.paste(text, allowed: service.canInput)
+    }
+
     private func controls(_ service: TerminalSession) -> some View {
-        let answering = session.kind != .shell && session.state.needsYou && !stoppedAgent && !isArchiving
-        return VStack(spacing: 0) {
-            if input.drafting {
-                // A paste and Return while the agent needs you would land in its prompt and could approve it.
-                TerminalComposePanel(draft: Binding(get: { service.draft }, set: { service.draft = $0 }), prose: session.kind != .shell, handle: compose, autoFocus: input.draftFocused,
-                    canSend: service.canInput && !answering, onFocusChange: { input.draftFocusChanged($0) }, onCancel: { cancelDraft(service) }, onSend: { sendDraft(service) })
+        VStack(spacing: 0) {
+            if input.drafting && !reviewing {
+                TerminalComposePanel(draft: Binding(get: { service.draft }, set: { service.draft = $0 }),
+                    prose: session.kind != .shell, handle: compose, autoFocus: input.draftFocused,
+                    canSend: service.canInput && !answering, sources: host?.activeFeatures.canPastePhotos == true ? sources : nil,
+                    photosEnabled: photoEligible, onPhotos: addPhotos, selection: service.draftSelection,
+                    onSelection: { service.draftSelection = $0 },
+                    onFocusChange: { if !reviewing && sources.request == nil { input.draftFocusChanged($0) } },
+                    onCancel: { cancelDraft(service) }, onSend: { sendDraft(service) })
             }
             VStack(spacing: 6) {
                 if answering {
@@ -384,16 +479,13 @@ private struct TerminalPaneBody: View {
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10)
                 }
                 TerminalKeyboardChrome(shell: session.kind == .shell, customKeys: store.preferences.keyRow(shell: session.kind == .shell), input: input, keysEnabled: service.canInput, answering: answering,
-                    navigation: $navigation, modifiers: $modifiers,
-                    onPencil: { modifiers = .init(); input.openDraft() },
+                    navigation: $navigation, modifiers: $modifiers, sources: photoEligible ? sources : nil, onPhotos: addPhotos,
+                    onDraft: { modifiers = .init(); input.openDraft() },
                     onLive: closeDraft,
                     onToggleKeyboard: { input.toggleKeyboard() },
-                    onKey: { sendKey($0, service) }, onPaste: { text in
-                        service.clearSelection?()
-                        if input.drafting { compose.editor?.insertText(text); return }
-                        keyboard.responder?.cancelDraftOrContext()
-                        service.paste(text, allowed: service.canInput)
-                    })
+                    onKey: { sendKey($0, service) }, onPaste: pasteText)
+                    .disabled(reviewing && (!answering || service.photos.locked))
+                    .opacity(reviewing && !answering ? 0.45 : 1)
             }.padding(.horizontal, 8).padding(.vertical, 6)
         }.disabled(stoppedAgent || isArchiving || attaching(service)).opacity(stoppedAgent || isArchiving ? 0.45 : 1).background(Palette.terminal)
     }
@@ -424,16 +516,18 @@ private struct TerminalPaneBody: View {
     private func cancelDraft(_ service: TerminalSession) {
         compose.editor?.text = ""
         service.draft = ""
+        service.draftSelection = nil
         closeDraft()
     }
     private func sendDraft(_ service: TerminalSession) {
-        guard service.canInput else { return }
+        guard service.canInput, !reviewing, !answering else { return }
         compose.editor?.unmarkText()
         let draft = compose.editor?.text ?? service.draft
         service.compose(draft, allowed: service.canInput)
         compose.editor?.text = ""
         service.draft = ""
-        input.draftSent(typingDefault: store.preferences.typing)
+        service.draftSelection = nil
+        input.draftSent()
         compose.editor?.resignFirstResponder()
     }
     private func resetInput() { input.reset(); navigation = .main; modifiers = .init() }

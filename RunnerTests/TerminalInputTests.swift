@@ -295,9 +295,9 @@ import UIKit
         #expect(agent.autocorrectionType == .yes && agent.spellCheckingType == .yes && agent.autocapitalizationType == .sentences)
     }
 
-    @Test func sessionsTypeLiveByDefaultAndDraftFromThePencil() {
+    @Test func sessionsTypeLiveByDefaultAndDraftFromAdd() {
         var input = TerminalInputState()
-        #expect(input.leading == .pencil && input.trailing == .keyboard && !input.drafting && !input.keyboardVisible)
+        #expect(input.leading == .add && input.trailing == .keyboard && !input.drafting && !input.keyboardVisible)
         input.toggleKeyboard()
         #expect(input.keyboardVisible && !input.drafting, "The keyboard button opens live typing")
         input.openDraft()
@@ -305,7 +305,7 @@ import UIKit
         input.focusChanged(false)
         #expect(input.drafting, "Losing editor focus does not leave drafting")
         input.typeLive()
-        #expect(!input.drafting && input.keyboardVisible && input.leading == .pencil && input.trailing == .keyboard)
+        #expect(!input.drafting && input.keyboardVisible && input.leading == .add && input.trailing == .keyboard)
         input.toggleKeyboard()
         #expect(!input.keyboardVisible && input.trailing == .keyboard, "Hiding the keyboard keeps the keyboard pill")
         input.focusChanged(true)
@@ -314,29 +314,17 @@ import UIKit
         #expect(input == TerminalInputState())
     }
 
-    @Test func draftSendDismissesKeyboardAccordingToTypingDefault() {
-        var draftDefault = TerminalInputState()
-        draftDefault.sessionCanInput(carried: nil, typingDefault: .draft, keyboardOnOpen: true)
-        #expect(draftDefault.drafting && draftDefault.draftFocused && !draftDefault.keyboardVisible && draftDefault.typing)
-        draftDefault.draftSent(typingDefault: .draft)
-        #expect(draftDefault.drafting && !draftDefault.draftFocused && !draftDefault.keyboardVisible && !draftDefault.typing)
-        #expect(draftDefault.leading == nil && draftDefault.trailing == .live && draftDefault.opened)
-        draftDefault.draftFocusChanged(true)
-        #expect(draftDefault.drafting && draftDefault.draftFocused && !draftDefault.keyboardVisible && draftDefault.typing)
-        draftDefault.typeLive()
-        #expect(!draftDefault.drafting && !draftDefault.draftFocused && draftDefault.keyboardVisible && draftDefault.typing)
-        #expect(draftDefault.leading == .pencil && draftDefault.trailing == .keyboard)
-
+    @Test func draftSendDismissesKeyboard() {
         var liveDefault = TerminalInputState()
-        liveDefault.sessionCanInput(carried: nil, typingDefault: .live, keyboardOnOpen: false)
+        liveDefault.sessionCanInput(carried: nil, keyboardOnOpen: false)
         liveDefault.toggleKeyboard()
         liveDefault.openDraft()
         #expect(liveDefault.drafting && liveDefault.draftFocused && !liveDefault.keyboardVisible && liveDefault.typing)
-        liveDefault.draftSent(typingDefault: .live)
+        liveDefault.draftSent()
         #expect(!liveDefault.drafting && !liveDefault.draftFocused && !liveDefault.keyboardVisible && !liveDefault.typing)
-        #expect(liveDefault.leading == .pencil && liveDefault.trailing == .keyboard && liveDefault.opened)
+        #expect(liveDefault.leading == .add && liveDefault.trailing == .keyboard && liveDefault.opened)
         liveDefault.inputLost()
-        liveDefault.sessionCanInput(carried: nil, typingDefault: .live, keyboardOnOpen: true)
+        liveDefault.sessionCanInput(carried: nil, keyboardOnOpen: true)
         #expect(!liveDefault.drafting && !liveDefault.keyboardVisible && !liveDefault.typing, "Reconnect keeps keyboard down after send")
         liveDefault.openDraft()
         liveDefault.typeLive()
@@ -351,7 +339,7 @@ import UIKit
         let editor = TerminalComposeTextView(frame: CGRect(x: 16, y: 80, width: 320, height: 62))
         editor.autoFocusOnMount = false
         var input = TerminalInputState()
-        input.sessionCanInput(carried: nil, typingDefault: .live)
+        input.sessionCanInput(carried: nil)
 
         func syncProxy() {
             proxy.inputAllowed = true
@@ -367,7 +355,6 @@ import UIKit
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
 
-        // Typing == .live: Live keyboard -> Pencil -> Send dismisses editor without proxy reclaiming focus.
         input.toggleKeyboard()
         syncProxy()
         try await settle()
@@ -380,26 +367,15 @@ import UIKit
         #expect(editor.isFirstResponder && !proxy.isFirstResponder)
 
         editor.text = ""
-        input.draftSent(typingDefault: .live)
+        input.draftSent()
         editor.resignFirstResponder()
         syncProxy()
         try await settle()
         #expect(!editor.isFirstResponder && !proxy.isFirstResponder)
         #expect(!input.drafting && !input.keyboardVisible && !input.typing)
 
-        // Typing == .draft: Send keeps drafting unfocused with keyboard down, re-tap refocuses, explicit Live takes focus.
         input.openDraft()
         syncProxy()
-        editor.text = "next prompt"
-        #expect(editor.becomeFirstResponder())
-        editor.text = ""
-        input.draftSent(typingDefault: .draft)
-        editor.resignFirstResponder()
-        syncProxy()
-        try await settle()
-        #expect(input.drafting && !input.draftFocused && !input.typing)
-        #expect(!editor.isFirstResponder && !proxy.isFirstResponder)
-
         #expect(editor.becomeFirstResponder())
         input.draftFocusChanged(true)
         syncProxy()

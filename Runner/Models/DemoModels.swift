@@ -191,6 +191,15 @@ struct DemoFeedEvent: Identifiable, Equatable, Sendable {
     let text: String
     let time: String
     var ask: DemoFeedAsk? = nil
+    var attachmentCount = 0
+    var attachments: [Companion.FeedAttachment] = []
+
+    var images: [Companion.FeedAttachment] { attachments.filter { $0.kind.effective == .image } }
+    var otherCount: Int { max(attachmentCount, attachments.count) - images.count }
+    var attachmentHeight: CGFloat {
+        let row = images.map(\.previewSize.height).max() ?? 0
+        return (row > 0 ? row + 5 : 0) + (otherCount > 0 ? 49 : 0)
+    }
 }
 
 enum DemoFeedAskOutcome: Equatable, Sendable {
@@ -323,4 +332,12 @@ enum AppDestination: Hashable {
     case route(HostID, RouteKind)
     case settings
     case settingsPage(SettingsPage)
+}
+
+extension Companion.FeedAttachment {
+    var previewSize: CGSize {
+        guard let width, let height, width > 0, height > 0 else { return CGSize(width: 128, height: 128) }
+        let ratio = min(238 / CGFloat(width), 276 / CGFloat(height))
+        return CGSize(width: max(44, CGFloat(width) * ratio), height: max(44, CGFloat(height) * ratio))
+    }
 }

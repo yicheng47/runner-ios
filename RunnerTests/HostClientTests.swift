@@ -188,6 +188,8 @@ private actor VectorRoute: ChannelRoute {
             } else if responds {
                 let id: UInt64, result: JSONValue
                 switch request {
+                case .uploadChunk(let value): id = value.id; result = .null
+                case .uploadCancel(let value): id = value.id; result = .null
                 case .overview(let value): id = value.id; result = .object(["ok": .bool(true)])
                 case .input(let value): id = value.id; result = .object([:])
                 case .detach(let value): id = value.id; result = .object([:])
@@ -351,6 +353,31 @@ struct HostClientTests {
         }
         Issue.record("Client never welcomed")
         return task
+    }
+    @Test func uploadsUseAdvertisedCapabilityAndOriginalChannel() async throws {
+        let route = try VectorRoute(welcome: Data(#"{"type":"welcome","version":1,"name":"Mac","runnerVersion":"1","platform":"macos","features":["upload"]}"#.utf8))
+        let client = HostClient(route: route, pairingEntropy: entropy()), events = ClientEvents()
+        let run = try await start(client, events: events)
+        let generation = try #require(await events.messages.compactMap { message -> UInt64? in
+            if case .welcome(let welcome) = message { return welcome.channelGeneration }
+            return nil
+        }.first)
+        let chunk = try await client.submit(on: generation) {
+            .uploadChunk(.init(id: $0, uploadId: "a", offset: 0, data: .init(Data([1]))))
+        }
+        #expect(try await chunk.value == .null)
+        do {
+            _ = try await client.submit(on: generation - 1) { .uploadCancel(.init(id: $0, uploadId: "stale")) }
+            Issue.record("Accepted stale generation")
+        } catch is RouteFailure {}
+        do {
+            _ = try await client.submit(on: generation) { .terminalPasteUploads(.init(id: $0, session: "s", uploads: ["a"])) }
+            Issue.record("Accepted unsupported paste")
+        } catch let error as ServiceFailure { #expect(error.code == "unknownRequest") }
+        let cancel = try await client.submit(on: generation) { .uploadCancel(.init(id: $0, uploadId: "a")) }
+        #expect(try await cancel.value == .null)
+        #expect(await route.requests.map(\.requestName) == ["hello", "uploadChunk", "uploadCancel"])
+        await client.stop(); await run.value
     }
     @Test func connectionMeasuresOnlyTheFirstOutputAfterInputToThatTerminal() async throws {
         let route = try VectorRoute(welcome: fullWelcome), events = ClientEvents()

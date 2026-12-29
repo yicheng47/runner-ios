@@ -71,7 +71,11 @@ struct RoutePlan: Equatable, Sendable {
     }
 }
 
-protocol CompanionConnection: Sendable {
+protocol PhotoChannel: Sendable {
+    func submit(on generation: UInt64, _ make: @Sendable (UInt64) -> Companion.ClientMessage) async throws -> Task<JSONValue, Error>
+}
+
+protocol CompanionConnection: PhotoChannel {
     func run(secret: PairingSecret?, pairing: PairedComputer?, name: String, fingerprint: String,
              deliver: @escaping @Sendable (HostEvent) async -> Void) async
     func request(_ make: @Sendable (UInt64) -> Companion.ClientMessage) async throws -> JSONValue
@@ -84,6 +88,9 @@ protocol CompanionConnection: Sendable {
 }
 
 extension CompanionConnection {
+    func submit(on generation: UInt64, _ make: @Sendable (UInt64) -> Companion.ClientMessage) async throws -> Task<JSONValue, Error> {
+        throw RouteFailure(state: .disconnected)
+    }
     func probe() async {}
     func probeActiveRoute(_ route: RouteKind, timeout: Double) async -> DirectProbeResult? { nil }
     func notifyPolicyChanged() async {}
@@ -309,7 +316,7 @@ actor HostClient: CompanionConnection {
     private var generation: UInt64 = 0
     private var runSequence: UInt64 = 0
     private var nextID: UInt64 = 1
-    private var features: [String] = []
+    private var features: Set<String> = []
     private var ready = false
     private var stopped = false
     private var paused = false
@@ -582,7 +589,9 @@ actor HostClient: CompanionConnection {
             activeRoute = established.route
             activeTarget = established.target
             channel = established.channel
-            features = established.welcome.features
+            var welcome = established.welcome
+            welcome.channelGeneration = token
+            features = Set(welcome.features)
             ready = true
             attempt = 0
             retryDeadline = nil
@@ -602,7 +611,7 @@ actor HostClient: CompanionConnection {
                 if let receipt = established.welcomeReceipt {
                     try? creditHandled(receipt, token: token)
                 }
-                enqueueDelivery(.event(.routeSwitched(established.target.kind, established.target.directEndpoint, established.welcome)), deliver: deliver)
+                enqueueDelivery(.event(.routeSwitched(established.target.kind, established.target.directEndpoint, welcome)), deliver: deliver)
             } else {
                 enqueueDelivery(.event(.route(established.target.kind, established.target.directEndpoint)), deliver: deliver)
                 enqueueDelivery(.event(.state(.connected)), deliver: deliver)
@@ -610,7 +619,7 @@ actor HostClient: CompanionConnection {
                     let applied = AppliedMessage { [weak self] in
                         Task { try? await self?.creditHandled(receipt, token: token) }
                     }
-                    enqueueDelivery(.event(.message(.welcome(established.welcome), applied)), deliver: deliver)
+                    enqueueDelivery(.event(.message(.welcome(welcome), applied)), deliver: deliver)
                 }
             }
 
@@ -2287,26 +2296,36 @@ actor HostClient: CompanionConnection {
     // Queues before returning, so callers keep their order without waiting for each reply. It stays async so
     // calls here resolve to this method, not to the protocol's async default, which calls back into request.
     func submit(_ make: @Sendable (UInt64) -> Companion.ClientMessage) async -> Task<JSONValue, Error> {
+        do { return try dispatch(make) }
+        catch { return Task { throw error } }
+    }
+
+    func submit(on generation: UInt64, _ make: @Sendable (UInt64) -> Companion.ClientMessage) async throws -> Task<JSONValue, Error> {
+        try check(generation)
+        return try dispatch(make)
+    }
+
+    // A thrown error precedes enqueue. Once returned, the reply task may fail after delivery.
+    private func dispatch(_ make: @Sendable (UInt64) -> Companion.ClientMessage) throws -> Task<JSONValue, Error> {
+        guard ready, !stopped else { throw RouteFailure(state: .disconnected) }
+        let id = nextID; nextID += 1
+        let message = make(id), token = generation
+        guard message.supported(by: features) else {
+            throw ServiceFailure(code: "unknownRequest", message: AppLocale.string("The computer does not serve \(message.requestName)."))
+        }
+        try enqueue(message)
         let (reply, continuation) = AsyncThrowingStream<JSONValue, Error>.makeStream()
-        let result = Task {
+        pending[id] = continuation
+        let timeout = message.uploadTimeout ? max(requestTimeout, 30) : requestTimeout
+        timeouts[id] = Task {
+            do { try await Task.sleep(for: .seconds(timeout)) } catch { return }
+            self.expire(id, generation: token)
+        }
+        wakeWriter(token)
+        return Task {
             for try await value in reply { return value }
             throw RouteFailure(state: .disconnected)
         }
-        guard ready, !stopped else { continuation.finish(throwing: RouteFailure(state: .disconnected)); return result }
-        let id = nextID; nextID += 1
-        let message = make(id), token = generation
-        guard features.contains(message.requestName) else {
-            continuation.finish(throwing: ServiceFailure(code: "unknownRequest", message: AppLocale.string("The computer does not serve \(message.requestName).")))
-            return result
-        }
-        pending[id] = continuation
-        timeouts[id] = Task {
-            do { try await Task.sleep(for: .seconds(requestTimeout)) } catch { return }
-            self.expire(id, generation: token)
-        }
-        do { try enqueue(message) } catch { finish(id, .failure(error)); return result }
-        wakeWriter(token)
-        return result
     }
 
     private func expire(_ id: UInt64, generation token: UInt64) {
@@ -3023,8 +3042,28 @@ private final class ActiveRouteProbeWaiter: @unchecked Sendable {
 }
 
 extension Companion.ClientMessage {
+    func supported(by features: Set<String>) -> Bool {
+        switch self {
+        case .uploadStart, .uploadChunk, .uploadCancel: features.contains("upload")
+        case .terminalPasteUploads: features.canPastePhotos
+        case .attachmentFetch: features.canReadPhotos
+        case .post(let request) where request.uploads != nil: features.canPostPhotos
+        default: features.contains(requestName)
+        }
+    }
+
+    var uploadTimeout: Bool {
+        switch self {
+        case .uploadStart, .uploadChunk, .uploadCancel, .terminalPasteUploads: true
+        case .post(let request): request.uploads != nil
+        default: false
+        }
+    }
+
     var requestName: String {
         switch self {
+        case .uploadStart: "uploadStart"; case .uploadChunk: "uploadChunk"; case .uploadCancel: "uploadCancel"
+        case .terminalPasteUploads: "terminalPasteUploads"; case .attachmentFetch: "attachmentFetch"
         case .hello: "hello"; case .overview: "overview"; case .feed: "feed"; case .follow: "follow"; case .unfollow: "unfollow"
         case .answer: "answer"; case .dismissQuestion: "dismissQuestion"; case .reopenQuestion: "reopenQuestion"; case .post: "post"; case .attach: "attach"; case .input: "input"; case .takeControl: "takeControl"; case .viewport: "viewport"; case .detach: "detach"
         case .stopMission: "stopMission"; case .resumeMission: "resumeMission"; case .linkMission: "linkMission"; case .unlinkMission: "unlinkMission"

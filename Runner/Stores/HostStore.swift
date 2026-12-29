@@ -23,6 +23,7 @@ final class HostStore {
     private(set) var overviewCurrent = false
     var isReconnecting: Bool { state == .connecting || state == .reconnecting }
     var isLoadingOverview: Bool { overview == nil && (state == .connecting || state == .connected && firstOverviewPending) }
+    let feedImages = FeedImages()
     private(set) var feeds: [String: [Companion.FeedEntry]] = [:]
     private(set) var feedGoals: [String: String] = [:]
     private(set) var feedBefore: [String: String] = [:]
@@ -49,6 +50,13 @@ final class HostStore {
     private(set) var dismissing: Set<String> = []
     private(set) var reopening: Set<String> = []
     private(set) var features: Set<String> = []
+    private(set) var photoGeneration: UInt64? {
+        didSet {
+            guard oldValue != nil, oldValue != photoGeneration else { return }
+            for projection in feedProjections.values { projection.composer.photos.cancel(interrupted: true) }
+            for terminal in terminals.values { terminal.photos.cancel(interrupted: true) }
+        }
+    }
     private(set) var lastFeatures: Set<String> = []
 
     var activeFeatures: Set<String> {
@@ -256,6 +264,16 @@ final class HostStore {
             }
         }
         overview = value; firstOverviewPending = false; overviewCurrent = true
+        for (id, projection) in feedProjections {
+            let composer = projection.composer
+            let mission = mission(id)
+            if let recipient = composer.recipient, mission?.members.contains(where: { $0.handle == recipient.handle }) != true {
+                composer.markRecipientUnavailable()
+            }
+            if composer.photos.locked, mission?.state.effective != .running || missionStopped(id) {
+                composer.photos.cancel(interrupted: true)
+            }
+        }
         overviewAppliedCount &+= 1
         cancelOverviewRetry()
         updateStatusEpochs(from: previousOverview, to: value)
@@ -293,7 +311,14 @@ final class HostStore {
         onOverviewApplied?(value)
     }
     private func updateAgentTerminal(_ id: String, _ terminal: TerminalSession) {
-        guard let session = overview?.sessions[id], session.kind.effective != .shell else { return }
+        guard let session = overview?.sessions[id] else {
+            terminal.photos.cancel(interrupted: true)
+            return
+        }
+        if sessionStopped(id) || (session.kind.effective != .shell && session.status.effective == .needsYou) {
+            terminal.photos.cancel(interrupted: true)
+        }
+        guard session.kind.effective != .shell else { return }
         if !sessionStopped(id) { resumingChats.remove(id) }
         let stopped = session.status.effective == .stopped || session.status.effective == .error
         if stopped { clearStartingTransition(for: id) }
@@ -394,10 +419,12 @@ final class HostStore {
     var locallyReadSessions: Set<String> { locallyRead }
     func forget() {
         pairing = nil; activeRoute = nil; latencyMs = nil; lanEndpoint = nil; tailscaleEndpoint = nil; routeOverride = nil
-        if !isRunning { state = .disconnected; features = []; firstOverviewPending = false }
+        if !isRunning { state = .disconnected; photoGeneration = nil; features = []; firstOverviewPending = false }
         releaseCachedState()
     }
     func releaseCachedState() {
+        photoGeneration = nil
+        feedImages.clear()
         overview = nil; firstOverviewPending = false; overviewCurrent = false; feeds = [:]; feedGoals = [:]; feedBefore = [:]; questionAskers = [:]
         feedVersions = [:]; feedEntryIDs = [:]; feedAskSenders = [:]; liveFeedMissions = []
         for projection in feedProjections.values {
@@ -448,7 +475,7 @@ final class HostStore {
         cancelOverviewRetry()
         establishedEndpoint = nil
         droppedRoute = nil
-        state = .connecting; activeRoute = nil; latencyMs = nil; features = []; overviewCurrent = false; ackedViewedEpochs = [:]; epoch += 1
+        state = .connecting; activeRoute = nil; latencyMs = nil; photoGeneration = nil; features = []; overviewCurrent = false; ackedViewedEpochs = [:]; epoch += 1
         pairingSaveError = nil
         pairedEpoch = nil
         let token = epoch
@@ -507,6 +534,7 @@ final class HostStore {
                 onRouteConnected?(self, endpoint)
             }
         case .routeSwitching:
+            photoGeneration = nil
             recoveryGeneration += 1
             cancelRecovery()
             cancelOverviewRetry()
@@ -522,6 +550,7 @@ final class HostStore {
             state = .connected
             activeRoute = route
             latencyMs = nil
+            photoGeneration = welcome.channelGeneration
             features = Set(welcome.features)
             lastFeatures = features
             refreshAllCachedFeedProjections()
@@ -558,7 +587,7 @@ final class HostStore {
                 droppedRoute = nil
                 cancelRecovery()
                 cancelOverviewRetry()
-                features = []; firstOverviewPending = false; overviewCurrent = false; ackedViewedEpochs = [:]; connectionGeneration += 1; catalogRequested = false; catalogFetchTask?.task.cancel(); catalogFetchTask = nil; isLoadingCatalog = false; catalogError = nil; resumingChats = []; archivingChats = []; archivingMissions = []; pendingDeletedProjectShells = [:]; homeFolder = nil; homeTask?.task.cancel(); homeTask = nil; folderAliases = [:]; checkedAliasKeys = []
+                photoGeneration = nil; features = []; firstOverviewPending = false; overviewCurrent = false; ackedViewedEpochs = [:]; connectionGeneration += 1; catalogRequested = false; catalogFetchTask?.task.cancel(); catalogFetchTask = nil; isLoadingCatalog = false; catalogError = nil; resumingChats = []; archivingChats = []; archivingMissions = []; pendingDeletedProjectShells = [:]; homeFolder = nil; homeTask?.task.cancel(); homeTask = nil; folderAliases = [:]; checkedAliasKeys = []
                 clearAllStartingTransitions()
             } else {
                 if wasConnected {
@@ -653,6 +682,7 @@ final class HostStore {
         case .message(let message, let applied):
             switch message {
             case .welcome(let value):
+                photoGeneration = value.channelGeneration
                 features = Set(value.features); lastFeatures = features
                 refreshAllCachedFeedProjections()
                 let resumable = features.contains("terminalResume")
@@ -1456,7 +1486,9 @@ final class HostStore {
             kind: kind,
             text: text,
             time: Hosts.feedTime(entry.ts),
-            ask: nil
+            ask: nil,
+            attachmentCount: Int(entry.attachmentCount ?? 0),
+            attachments: entry.attachments ?? []
         )
     }
     func unfollow(_ mission: String) {
@@ -1546,6 +1578,16 @@ final class HostStore {
             applyFreshFeedHead(mission, page: page, preFetchIDs: preFetchIDs)
         }
     }
+    func postPhotos(_ photos: PhotoDraft, mission: String, text: String, to: [String], generation: UInt64,
+                    eligible: @escaping @MainActor () -> Bool) async -> Bool {
+        guard posting.insert(mission).inserted else { return false }
+        defer { posting.remove(mission) }
+        missionErrors[mission] = nil
+        return await photos.deliver(on: connection, generation: generation, eligible: eligible) {
+            .post(.init(id: $0, mission: mission, to: to, text: text, uploads: $1))
+        } validate: { $0 == .null }
+    }
+
     func post(mission: String, text: String, to: [String]) async -> Bool {
         guard posting.insert(mission).inserted else { return false }
         defer { posting.remove(mission) }
@@ -1561,6 +1603,8 @@ final class HostStore {
             return false
         }
     }
+    func owns(_ terminal: TerminalSession) -> Bool { terminals[terminal.id] === terminal }
+
     func terminal(_ id: String) -> TerminalSession {
         if let terminal = terminals[id] { return terminal }
         permanentlyClosedTerminals.remove(id)
@@ -2526,7 +2570,7 @@ final class HostStore {
         if !(preserveTerminalError && state.isTerminalError) {
             state = .disconnected
         }
-        activeRoute = nil; latencyMs = nil; features = []; firstOverviewPending = false; overviewCurrent = false; ackedViewedEpochs = [:]; catalogRequested = false; catalogFetchTask?.task.cancel(); catalogFetchTask = nil; isLoadingCatalog = false; catalogError = nil; resumingChats = []; archivingChats = []; archivingMissions = []; pendingDeletedProjectShells = [:]; homeFolder = nil; homeTask?.task.cancel(); homeTask = nil; folderAliases = [:]; checkedAliasKeys = []
+        activeRoute = nil; latencyMs = nil; photoGeneration = nil; features = []; firstOverviewPending = false; overviewCurrent = false; ackedViewedEpochs = [:]; catalogRequested = false; catalogFetchTask?.task.cancel(); catalogFetchTask = nil; isLoadingCatalog = false; catalogError = nil; resumingChats = []; archivingChats = []; archivingMissions = []; pendingDeletedProjectShells = [:]; homeFolder = nil; homeTask?.task.cancel(); homeTask = nil; folderAliases = [:]; checkedAliasKeys = []
         clearAllStartingTransitions()
         let attached = cleanClose ? [] : terminals.values.filter(\.isAttached).map(\.id)
         for terminal in terminals.values { terminal.suspend(preservingTerminalError: preserveTerminalError) }

@@ -1196,6 +1196,7 @@ final class Hosts {
         directorySyncError = nil
     }
     private func leaveAccountDirectory() -> [HostStore] {
+        for host in computers { host.feedImages.clear() }
         stopDirectoryPolling()
         resetDirectoryState()
         var kept: [HostStore] = []
@@ -2521,9 +2522,8 @@ final class Hosts {
             pendingOrphanDeletes.remove(host.computer.fingerprint)
             leftAccountHostIDs.remove(id)
             pairingGeneration &+= 1
-            if account.credential != nil && (host.computer.relayHostID != nil || relayFingerprints.contains(host.computer.fingerprint)) {
-                host.forget()
-            } else {
+            host.forget()
+            if account.credential == nil || (host.computer.relayHostID == nil && !relayFingerprints.contains(host.computer.fingerprint)) {
                 computers.removeAll { $0 === host }
             }
             try ensureLocalDirectoryLoaded()

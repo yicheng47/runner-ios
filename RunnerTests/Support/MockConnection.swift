@@ -193,6 +193,23 @@ actor MockConnection: CompanionConnection {
         held = nil; holding = nil
     }
 
+    func submit(on generation: UInt64, _ make: @Sendable (UInt64) -> Companion.ClientMessage) async throws -> Task<JSONValue, Error> {
+        guard !stopped, generation == 0 else { throw RouteFailure(state: .disconnected) }
+        let message = make(nextID); nextID += 1
+        messages.append(message)
+        return Task {
+            if case .uploadStart(let start) = message {
+                if message.requestName == holding { _ = try await reply(to: message) }
+                return try value(Companion.UploadStartResult(uploadId: "photo-\(start.id)", chunkSize: 65_536))
+            }
+            if case .terminalPasteUploads(let request) = message {
+                if message.requestName == holding { _ = try await reply(to: message) }
+                return try value(Companion.TerminalPasteUploadsResult(count: UInt32(request.uploads.count)))
+            }
+            return try await reply(to: message)
+        }
+    }
+
     func request(_ make: @Sendable (UInt64) -> Companion.ClientMessage) async throws -> JSONValue {
         let message = make(nextID); nextID += 1
         messages.append(message)
@@ -592,7 +609,7 @@ actor MockConnection: CompanionConnection {
             let sequence = terminalSequence[request.session]!
             await push(.resized(.init(session: request.session, seq: sequence, cols: request.cols, rows: request.rows, controller: controllers[request.session] ?? .none)), generation: token)
         case .detach(let request): attached.remove(request.session); controllers.removeValue(forKey: request.session)
-        case .hello, .ping: break
+        case .hello, .ping, .uploadStart, .uploadChunk, .uploadCancel, .terminalPasteUploads, .attachmentFetch: break
         }
         guard token == generation, !stopped else { throw RouteFailure(state: .disconnected) }
         return .object([:])

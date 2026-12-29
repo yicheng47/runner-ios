@@ -5,6 +5,10 @@ from pathlib import Path
 import subprocess
 
 COMMIT = "5a242689e093179d5ce5c28f2a6466771a3ddef5"
+IMAGES_COMMIT = "4e4839f3fd18790d356a1f607e1c5276ea4c06a3"
+IMAGES = """upload_start upload_start_unbound upload_chunk upload_cancel terminal_paste_uploads
+post_uploads attachment_fetch result_upload_start result_terminal_paste_uploads feed_appended_attachments
+result_attachment_fetch""".split()
 CLIENT = """hello overview_request feed_request follow unfollow answer post post_everyone
 attach attach_if_free input take_control viewport detach ping v1_without_later_fields unknown_control
 close stop resume restart fork rename archive pin stop_mission resume_mission link_mission unlink_mission
@@ -37,6 +41,9 @@ def main():
     for name in CLIENT + HOST + list(COMPAT):
         path = f"crates/runner-core/src/companion/fixtures/{name}.json"
         (root / f"{name}.json").write_bytes(git("show", f"{commit}:{path}"))
+    for name in IMAGES:
+        path = f"crates/runner-core/src/companion/fixtures/{name}.json"
+        (root / f"{name}.json").write_bytes(git("show", f"{IMAGES_COMMIT}:{path}"))
     for name in ("channel", "cpace-b3"):
         path = f"crates/runner-core/src/companion/channel/vectors/{name}.json"
         (root / f"{name}.json").write_bytes(git("show", f"{commit}:{path}"))
