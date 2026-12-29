@@ -73,7 +73,7 @@ import UIKit
 
     @Test func sparseNativeScrollOffsetsPreserveDirectionAndFractionalRows() {
         let view = GhosttyRuntime.state().makePlatformView!() as! DisplayTerminalView
-        view.setProgramScrolling(true)
+        view.setScrollRoute(.wheel)
         view.frame = CGRect(x: 0, y: 0, width: 320, height: 400)
         view.layoutIfNeeded()
         view.rowHeight = 16
@@ -91,7 +91,7 @@ import UIKit
             view.scrollViewDidEndDragging(driver, willDecelerate: false)
             #expect(driver.contentOffset.y == center)
         }
-        #expect(lines == [4, -4])
+        #expect(lines == [3, -3])
 
         lines = []
         view.scrollViewWillBeginDragging(driver)
@@ -100,13 +100,13 @@ import UIKit
         driver.contentOffset.y = center - 24
         driver.contentOffset.y = center - 32
         view.scrollViewDidEndDragging(driver, willDecelerate: false)
-        #expect(lines == [2, 1])
+        #expect(lines == [1, 1])
         #expect(driver.contentOffset.y == center)
     }
 
     @Test func nativeScrollOffsetTailContinuesAfterLiftAndStopsOnTeardown() {
         let view = GhosttyRuntime.state().makePlatformView!() as! DisplayTerminalView
-        view.setProgramScrolling(true)
+        view.setScrollRoute(.wheel)
         view.frame = CGRect(x: 0, y: 0, width: 320, height: 400)
         view.layoutIfNeeded()
         view.rowHeight = 16
@@ -121,58 +121,131 @@ import UIKit
         view.scrollViewDidEndDragging(driver, willDecelerate: true)
         driver.contentOffset.y = center - 32
         driver.contentOffset.y = center - 48
-        #expect(lines == [1, 2, 1])
+        #expect(lines == [1, 1, 1])
         view.scrollViewDidEndDecelerating(driver)
         #expect(driver.contentOffset.y == center)
-        #expect(lines == [1, 2, 1])
+        #expect(lines == [1, 1, 1])
 
         view.scrollViewWillBeginDragging(driver)
         driver.contentOffset.y = center - 16
         view.stopScrolling()
         driver.contentOffset.y = center - 32
-        #expect(lines == [1, 2, 1, 1])
+        #expect(lines == [1, 1, 1, 1])
     }
 
-    @Test func scrollVelocityCurveAndEMA() {
-        #expect(TerminalScrollVelocityGain.multiplier(speed: 0) == 1)
-        #expect(TerminalScrollVelocityGain.multiplier(speed: 900) == 1)
-        #expect(TerminalScrollVelocityGain.multiplier(speed: 2200) == 2.25)
-        #expect(TerminalScrollVelocityGain.multiplier(speed: 3500) == 3.5)
-        #expect(TerminalScrollVelocityGain.multiplier(speed: 10000) == 3.5)
-        var gain = TerminalScrollVelocityGain()
-        #expect(gain.multiplier(delta: 0, at: 0) == 1)
-        #expect(gain.multiplier(delta: 1000, at: 1) == TerminalScrollVelocityGain.multiplier(speed: 1000))
-        #expect(gain.multiplier(delta: 3500, at: 2) == TerminalScrollVelocityGain.multiplier(speed: 1750))
-        #expect(gain.multiplier(delta: -10, at: 3) == 1)
-        gain = TerminalScrollVelocityGain()
-        #expect(gain.multiplier(delta: 3500, at: 4) == 1)
+    @Test func liftingAfterAStationaryHoldDoesNotRestartWheelMotion() {
+        let renderer = DisplayTerminalView(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
+        renderer.layoutIfNeeded()
+        renderer.setScrollRoute(.wheel)
+        renderer.rowHeight = 16
+        let driver = renderer.scrollDriver
+        var time = 0.0
+        renderer.scrollTime = { time }
+        for sign: CGFloat in [-1, 1] {
+            var reports = 0
+            renderer.onScroll = { lines, _ in reports += abs(lines) }
+            renderer.scrollViewWillBeginDragging(driver)
+            for _ in 0..<12 {
+                driver.contentOffset.y -= sign * 32
+                time += 0.016
+            }
+            #expect(reports == 24)
+            time += 0.18
+            var target = CGPoint(x: 0, y: driver.contentOffset.y - sign * 160)
+            renderer.scrollViewWillEndDragging(driver, withVelocity: CGPoint(x: 0, y: -sign * 2), targetContentOffset: &target)
+            #expect(target == driver.contentOffset)
+            driver.contentOffset.y -= sign * 16
+            renderer.scrollViewDidEndDragging(driver, willDecelerate: true)
+            #expect(!renderer.isCoasting)
+            time += 0.024
+            driver.contentOffset.y -= sign * 144
+            #expect(reports == 24)
+            renderer.scrollViewDidEndDecelerating(driver)
+        }
     }
 
-    @Test func scrollTailStopsBelowSixRowsPerSecondWithSmoothing() {
-        var tail = TerminalScrollTailCutoff()
-        let threshold = [tail.shouldStop(delta: 0, at: 0, rowHeight: 16),
-                         tail.shouldStop(delta: 96, at: 1, rowHeight: 16),
-                         tail.shouldStop(delta: -95, at: 2, rowHeight: 16)]
-        #expect(threshold == [false, false, true])
-        tail = TerminalScrollTailCutoff()
-        let fastTail = [tail.shouldStop(delta: 0, at: 0, rowHeight: 16),
-                        tail.shouldStop(delta: 1600, at: 1, rowHeight: 16),
-                        tail.shouldStop(delta: 0, at: 2, rowHeight: 16)]
-        #expect(fastTail == [false, false, false])
-        var stopped = false
-        for time in 3...12 { stopped = tail.shouldStop(delta: 0, at: Double(time), rowHeight: 16) || stopped }
-        #expect(stopped)
+    @Test func immediateFlickSharesOneCoastBudgetAcrossReleaseCallbacks() {
+        let renderer = DisplayTerminalView(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
+        renderer.layoutIfNeeded()
+        renderer.setScrollRoute(.wheel)
+        renderer.rowHeight = 16
+        let driver = renderer.scrollDriver
+        var time = 0.0
+        renderer.scrollTime = { time }
+        var reports = 0
+        renderer.onScroll = { lines, _ in reports += lines }
+        renderer.scrollViewWillBeginDragging(driver)
+        driver.contentOffset.y -= 32
+        #expect(reports == 2)
+        time = 0.016
+        var target = CGPoint(x: 0, y: driver.contentOffset.y - 320)
+        renderer.scrollViewWillEndDragging(driver, withVelocity: CGPoint(x: 0, y: -2), targetContentOffset: &target)
+        driver.contentOffset.y -= 32
+        renderer.scrollViewDidEndDragging(driver, willDecelerate: true)
+        time = 0.05
+        driver.contentOffset.y -= 224
+        #expect(reports == 2 + 12)
+        #expect(!renderer.isCoasting)
     }
 
-    @Test func wheelBudgetCapsBurstAndRateWithoutDeferringExcess() {
-        var budget = TerminalWheelBudget()
-        #expect(abs(budget.clamp(1000, at: 0) - 4.8) < 0.000001)
-        #expect(budget.clamp(-1000, at: 0) == 0)
-        #expect(abs(budget.clamp(-1000, at: 0.01) + 0.6) < 0.000001)
-        #expect(budget.clamp(0, at: 1) == 0)
-        #expect(abs(budget.clamp(1000, at: 1) - 4.8) < 0.000001)
-        budget = TerminalWheelBudget()
-        #expect(abs(budget.clamp(-1000, at: 2) + 4.8) < 0.000001)
+    @Test func dragTracksDisplayedRowsAtDifferentCadencesAndSlowSteps() {
+        for height: CGFloat in [16, 43.0 / 3] {
+            for sign in [-1, 1] {
+                for callbacks in [6, 12, 24] {
+                    for rows in [1, 12, 24, 36, 48] {
+                        var motion = TerminalScrollMotion()
+                        var reports = 0
+                        for index in 0..<callbacks {
+                            let delta = CGFloat(sign * rows) * height / CGFloat(callbacks)
+                            let time = (rows == 1 ? 1.0 : 0.192) * Double(index) / Double(callbacks)
+                            reports += motion.move(delta: delta, rowHeight: height, route: .wheel, at: time).lines
+                        }
+                        #expect(reports == sign * rows)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func reversalDropsFractionAndCoastIsLimitedByBothDistanceAndTime() {
+        var motion = TerminalScrollMotion()
+        #expect(motion.move(delta: 12, rowHeight: 16, route: .wheel, at: 0).lines == 0)
+        let reversal = motion.move(delta: -4, rowHeight: 16, route: .wheel, at: 0.1)
+        #expect(reversal.reversed && reversal.lines == 0)
+        #expect(motion.move(delta: -12, rowHeight: 16, route: .wheel, at: 0.2).lines == -1)
+        let coasting = motion.coast(at: 0.2)
+        #expect(coasting)
+        #expect(motion.move(delta: -80, rowHeight: 16, route: .wheel, at: 0.22).lines == -5)
+        let final = motion.move(delta: -800, rowHeight: 16, route: .wheel, at: 0.24)
+        #expect(final.finished && final.lines == -7)
+
+        motion = TerminalScrollMotion()
+        _ = motion.move(delta: 16, rowHeight: 16, route: .wheel, at: 1)
+        _ = motion.coast(at: 1)
+        let expired = motion.move(delta: 32, rowHeight: 16, route: .wheel, at: 1.2)
+        #expect(expired.finished && expired.lines == 0)
+    }
+
+    @Test func alternateScrollLimitsArrowsAndNeverCoasts() {
+        let view = DisplayTerminalView(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
+        view.layoutIfNeeded()
+        view.setScrollRoute(.arrows)
+        view.rowHeight = 16
+        var time = 0.0
+        view.scrollTime = { time }
+        var lines = [Int]()
+        view.onScroll = { value, _ in lines.append(value) }
+        let driver = view.scrollDriver
+        view.scrollViewWillBeginDragging(driver)
+        driver.contentOffset.y -= 160
+        driver.contentOffset.y -= 160
+        time = 0.05
+        driver.contentOffset.y -= 160
+        view.scrollViewDidEndDragging(driver, willDecelerate: true)
+        time = 0.15
+        driver.contentOffset.y -= 160
+        #expect(lines == [3, 1])
+        #expect(!view.isCoasting)
     }
 
     @Test func localScrollFrameWakeCoalescesAndCancels() throws {
@@ -279,19 +352,22 @@ import UIKit
             view.cellSize = CGSize(width: 8, height: 16)
             view.layoutIfNeeded()
             view.updateScrollbar(.init(total: 100, offset: 50, len: 10))
-            view.setProgramRoute(program)
+            view.setScrollRoute(program ? .wheel : .history)
             var sent = 0
             view.onDocumentRow = { _ in sent += 1 }
             renderer.onScroll = { _, _ in sent += 1 }
             if program {
                 renderer.scrollViewWillBeginDragging(renderer.scrollDriver)
+                renderer.scrollDriver.contentOffset.y -= renderer.rowHeight
+                sent = 0
                 renderer.scrollViewDidEndDragging(renderer.scrollDriver, willDecelerate: true)
             } else {
                 view.scrollViewWillBeginDragging(view.documentView)
                 view.scrollViewDidEndDragging(view.documentView, willDecelerate: true)
             }
+            view.touchDown(at: .zero, multiple: false)
             let time = CACurrentMediaTime()
-            renderer.touchesBegan([], with: nil)
+            #expect(renderer.momentumCatchAt != nil)
             #expect(!renderer.isCoasting)
             #expect(view.documentView.isScrollEnabled == !program)
             #expect(renderer.scrollDriver.panGestureRecognizer.isEnabled == program)
@@ -305,6 +381,49 @@ import UIKit
             #expect(renderer.scrollDriver.panGestureRecognizer.isEnabled == program)
             view.stopScrolling()
         }
+    }
+
+    @Test func dragDelegateCanCatchMomentumBeforeTheTouchObserver() throws {
+        for route in [TerminalScrollRoute.history, .wheel] {
+            let renderer = DisplayTerminalView(frame: .zero)
+            let view = GhosttyViewport(renderer: renderer)
+            view.setScrollRoute(route)
+            let driver = route == .wheel ? renderer.scrollDriver : view.documentView
+            let delegate = try #require(driver.delegate)
+            let press = try #require(renderer.selectionLongPressRecognizer)
+            var taps = 0
+            view.onTap = { _ in taps += 1 }
+            delegate.scrollViewWillBeginDragging?(driver)
+            if route == .wheel { driver.contentOffset.y -= renderer.rowHeight }
+            delegate.scrollViewDidEndDragging?(driver, willDecelerate: true)
+            delegate.scrollViewWillBeginDragging?(driver)
+            view.touchDown(at: .zero, multiple: false)
+            #expect(renderer.momentumCatchAt != nil)
+            #expect(!renderer.gestureRecognizerShouldBegin(press))
+            delegate.scrollViewDidEndDragging?(driver, willDecelerate: false)
+            view.handleTap(at: CACurrentMediaTime())
+            #expect(taps == 0)
+            view.touchDown(at: .zero, multiple: false)
+            view.handleTap(at: CACurrentMediaTime())
+            #expect(taps == 1)
+        }
+    }
+
+    @Test func observingTouchesDoesNotDelayHandlesOrForgetARemainingFinger() throws {
+        let renderer = DisplayTerminalView(frame: .zero)
+        let view = GhosttyViewport(renderer: renderer)
+        let observer = try #require(view.gestureRecognizers?.compactMap { $0 as? TerminalTouchObserver }.first)
+        #expect(!observer.cancelsTouchesInView && !observer.delaysTouchesBegan && !observer.delaysTouchesEnded)
+        let first = UITouch(), second = UITouch(), third = UITouch(), event = UIEvent()
+        observer.touchesBegan([first], with: event)
+        #expect(renderer.touchOrigin != nil)
+        observer.touchesBegan([second], with: event)
+        #expect(renderer.touchOrigin == nil)
+        observer.touchesEnded([first], with: event)
+        observer.touchesBegan([third], with: event)
+        #expect(renderer.touchOrigin == nil)
+        observer.touchesCancelled([third], with: event)
+        observer.touchesEnded([second], with: event)
     }
 
     @Test func terminalTapForwardsOnlyDeliberateTapsBeyondMomentumCatch() {
@@ -600,6 +719,206 @@ import UIKit
         await connection.expectInputs(bracketed + ["plain\r"], from: service)
     }
 
+    @Test func scrollReplayMeasuresReportsAndRequestsBeforeCoastWithDelayedReplies() async throws {
+        for delay in [5, 50, 100] {
+            for sign in [-1, 1] {
+                for rows in [12, 24, 48] {
+                    let host = ScrollReplyConnection(delay: delay)
+                    let service = await service(connection: host)
+                    try snapshot(service, text: "")
+                    var motion = TerminalScrollMotion()
+                    var modes = TerminalInputModes()
+                    modes.set(1000, enabled: true)
+                    modes.set(1006, enabled: true)
+                    let report = modes.wheel(lines: sign, column: 2, row: 3, pixelX: 0, pixelY: 0)
+                    for frame in 0..<12 {
+                        let time = frame * 16
+                        await host.advance(to: time)
+                        let step = motion.move(delta: CGFloat(sign * rows / 12 * 16), rowHeight: 16, route: .wheel, at: Double(time) / 1000)
+                        let bytes = modes.wheel(lines: step.lines, column: 2, row: 3, pixelX: 0, pixelY: 0)
+                        service.sendScroll(bytes) { true }
+                        await service.drainCommands()
+                    }
+                    await host.advance(to: 192)
+                    let sent = await host.inputs
+                    #expect(sent.map(\.time) == (0..<12).map { $0 * 16 })
+                    #expect(sent.flatMap(\.bytes) == Array(repeating: report, count: rows).flatMap { $0 })
+                    if delay > 16 { #expect(await host.peakOutstanding > 1) }
+                    await host.advance(to: 192 + delay + 16)
+                    #expect(await host.inputs.count == sent.count)
+                }
+            }
+        }
+    }
+
+    @Test func highRefreshSwipeCanDispatchThroughAQuarterSecondRoundTrip() async throws {
+        let host = ScrollReplyConnection(delay: 250)
+        let service = await service(connection: host)
+        try snapshot(service, text: "")
+        for frame in 0..<30 {
+            await host.advance(to: frame * 1000 / 120)
+            service.sendScroll([1]) { true }
+            await service.drainCommands()
+        }
+        #expect(await host.inputs.count == 30)
+        await host.advance(to: 500)
+    }
+
+    @Test func geometryAndRendererReplacementCancelPendingInputEvenWithoutAView() async throws {
+        let connection = MockConnection(scripted: true)
+        let service = await service(connection: connection)
+        try snapshot(service, text: "")
+        service.sendScroll([1]) { true }
+        service.attach(columns: 50, rows: 10)
+        await connection.expectInputs([], from: service)
+        service.sendScroll([2]) { true }
+        service.receive(.resized(.init(session: "s", seq: 2, cols: 50, rows: 10, controller: .you)), applied: AppliedMessage())
+        await connection.expectInputs([], from: service)
+        service.sendScroll([3]) { true }
+        service.registerRenderer(UUID())
+        await connection.expectInputs([], from: service)
+    }
+
+    @Test func stalledRepliesBoundScrollAcrossGesturesWithoutBlockingNormalInputOrReplayingOverflow() async throws {
+        let host = ScrollReplyConnection(delay: 1000)
+        let service = await service(connection: host)
+        try snapshot(service, text: "")
+        for _ in 0..<100 {
+            service.sendScroll([1]) { true }
+            await service.drainCommands()
+            service.cancelScroll()
+        }
+        #expect(await host.inputs.count == TerminalSession.scrollRequestLimit)
+        service.send([13], allowed: true)
+        await service.drainCommands()
+        await host.advance(to: 1000)
+        await service.drainCommands()
+        let sent = await host.inputs
+        #expect(sent.count == TerminalSession.scrollRequestLimit + 1)
+        #expect(sent.last?.bytes == [13])
+    }
+
+    @Test func wheelBatchesStayOrderedWithKeysClicksPasteAndReturn() async throws {
+        let connection = MockConnection(scripted: true)
+        let service = await service(connection: connection)
+        let rig = GhosttyTestRig(service: service)
+        defer { rig.close() }
+        try snapshot(service, text: "\u{1B}[?1000;1006;2004hTranscript")
+        await rig.flush()
+        let wheel = "\u{1B}[<64;1;1M"
+        rig.coordinator.scroll(lines: 1, at: .zero)
+        rig.coordinator.scroll(lines: 2, at: .zero)
+        service.sendKey(.text("a"))
+        rig.coordinator.scroll(lines: 1, at: .zero)
+        #expect(rig.coordinator.click(at: .zero))
+        service.paste("a\nb", allowed: true)
+        service.sendKey(.enter)
+        rig.coordinator.scroll(lines: 1, at: .zero)
+        await connection.expectInputs([
+            wheel + wheel + wheel, "a", wheel, "\u{1B}[<0;1;1M\u{1B}[<0;1;1m",
+            "\u{1B}[200~a\nb\u{1B}[201~", "\r", wheel
+        ], from: service)
+    }
+
+    @Test func wheelUsesInitialTouchThroughCoastAndCancelsUnsentMotionOnReversalAndCatch() async throws {
+        let connection = MockConnection(scripted: true)
+        let service = await service(connection: connection)
+        let rig = GhosttyTestRig(service: service)
+        defer { rig.close() }
+        try snapshot(service, text: "\u{1B}[?1000;1006hTranscript")
+        await rig.flush()
+        let view = rig.viewport, renderer = view.renderer, cell = try #require(view.cellSize)
+        let driver = renderer.scrollDriver
+        let origin = CGPoint(x: 2.5 * cell.width, y: 3.5 * cell.height)
+        view.touchDown(at: origin, multiple: false)
+        renderer.scrollViewWillBeginDragging(driver)
+        driver.contentOffset.y -= cell.height * 1.75
+        driver.contentOffset.y += cell.height * 0.25
+        driver.contentOffset.y += cell.height * 0.75
+        let wheel = "\u{1B}[<65;3;4M"
+        await connection.expectInputs([wheel], from: service)
+        driver.contentOffset.y += cell.height * 8
+        renderer.scrollViewDidEndDragging(driver, willDecelerate: true)
+        driver.contentOffset.y += cell.height
+        let expected = [wheel, String(repeating: wheel, count: 9)]
+        await connection.expectInputs(expected, from: service)
+        driver.contentOffset.y += cell.height
+        view.touchDown(at: .zero, multiple: false)
+        #expect(!renderer.isCoasting)
+        let press = try #require(renderer.selectionLongPressRecognizer)
+        #expect(!renderer.gestureRecognizerShouldBegin(press))
+        var taps = 0
+        view.onTap = { _ in taps += 1 }
+        view.handleTap(at: CACurrentMediaTime() + 0.6)
+        #expect(taps == 0 && !renderer.hasActiveSelectionOrMenu)
+        driver.contentOffset.y += cell.height
+        await connection.expectInputs(expected, from: service)
+        view.touchDown(at: .zero, multiple: false)
+        view.handleTap(at: CACurrentMediaTime())
+        #expect(taps == 1)
+    }
+
+    @Test func cancellingBeforeSubmissionNeverRedirectsOrRevivesProgramScroll() async throws {
+        let connection = MockConnection(scripted: true)
+        let service = await service(connection: connection)
+        let rig = GhosttyTestRig(service: service)
+        defer { rig.close() }
+        try snapshot(service, text: "\u{1B}[?1049;1000;1006hTranscript")
+        await rig.flush()
+        let view = rig.viewport, renderer = view.renderer, driver = renderer.scrollDriver
+        func drag() {
+            view.touchDown(at: .zero, multiple: false)
+            renderer.scrollViewWillBeginDragging(driver)
+            driver.contentOffset.y -= renderer.rowHeight * 2
+            renderer.scrollViewDidEndDragging(driver, willDecelerate: true)
+            #expect(renderer.isCoasting)
+        }
+        func stopped() async {
+            driver.contentOffset.y -= renderer.rowHeight * 2
+            await connection.expectInputs([], from: service)
+            #expect(!renderer.isCoasting)
+        }
+        drag()
+        output(service, seq: 2, text: "\u{1B}[?1006l\u{1B}[?1006h")
+        await stopped()
+        drag()
+        output(service, seq: 3, text: "\u{1B}[?1000l")
+        await rig.flush()
+        await stopped()
+        output(service, seq: 4, text: "\u{1B}[?1000h")
+        await rig.flush()
+        drag()
+        view.touchDown(at: .zero, multiple: true)
+        await stopped()
+        drag()
+        renderer.onLongPressBegan?()
+        await stopped()
+        drag()
+        view.frame.size.width += 1
+        view.layoutIfNeeded()
+        await stopped()
+        drag()
+        rig.coordinator.update(fontSize: 12, visible: false, onGrid: { _ in })
+        rig.coordinator.update(fontSize: 12, visible: true, onGrid: { _ in })
+        await stopped()
+        drag()
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        await stopped()
+        drag()
+        service.receive(.resized(.init(session: "s", seq: 5, cols: 40, rows: 10, controller: .desktop)), applied: AppliedMessage())
+        service.receive(.resized(.init(session: "s", seq: 6, cols: 40, rows: 10, controller: .you)), applied: AppliedMessage())
+        await stopped()
+        drag()
+        service.connectionChanged(.reconnecting)
+        service.connectionChanged(.connected)
+        try snapshot(service, text: "\u{1B}[?1049;1000;1006hTranscript")
+        await rig.flush()
+        await stopped()
+        drag()
+        service.detach()
+        await stopped()
+    }
+
     @Test func wheelRoutesOnlyWhileControllingAMouseReportingProgram() async throws {
         let connection = MockConnection(scripted: true)
         let service = await service(columns: 20, rows: 8, connection: connection)
@@ -617,7 +936,7 @@ import UIKit
         let driver = renderer.scrollDriver
         renderer.scrollViewWillBeginDragging(driver)
         driver.contentOffset.y -= renderer.rowHeight * 2 + 0.1
-        expected.append(String(repeating: "\u{1B}[<64;1;1M", count: 3))
+        expected.append(String(repeating: "\u{1B}[<64;1;1M", count: 2))
         await connection.expectInputs(expected, from: service)
         renderer.scrollViewDidEndDragging(driver, willDecelerate: true)
         service.receive(.resized(.init(session: "s", seq: 2, cols: 20, rows: 8, controller: .desktop)), applied: AppliedMessage())
@@ -649,21 +968,22 @@ import UIKit
         #expect(!rig.viewport.documentView.isScrollEnabled)
         #expect(!rig.coordinator.click(at: .zero), "Non-mouse alt-screen never sends clicks")
 
-        rig.coordinator.scroll(lines: 2, at: .zero, time: 1)
-        rig.coordinator.scroll(lines: -1, at: .zero, time: 1.5)
+        rig.coordinator.scroll(lines: 2, at: .zero)
+        await service.drainCommands()
+        rig.coordinator.scroll(lines: -1, at: .zero)
         var expected = ["\u{1B}[A\u{1B}[A", "\u{1B}[B"]
         await connection.expectInputs(expected, from: service)
 
         output(service, seq: 2, text: "\u{1B}[?1h")
         await rig.flush()
-        rig.coordinator.scroll(lines: 1, at: .zero, time: 2)
+        rig.coordinator.scroll(lines: 1, at: .zero)
         expected.append("\u{1B}OA")
         await connection.expectInputs(expected, from: service)
 
         output(service, seq: 3, text: "\u{1B}[?1007l")
         await rig.flush()
         #expect(!driver.panGestureRecognizer.isEnabled)
-        rig.coordinator.scroll(lines: 1, at: .zero, time: 2.5)
+        rig.coordinator.scroll(lines: 1, at: .zero)
         await connection.expectInputs(expected, from: service)
 
         output(service, seq: 4, text: "\u{1B}[?1007h")
@@ -672,7 +992,7 @@ import UIKit
         service.receive(.resized(.init(session: "s", seq: 5, cols: 20, rows: 8, controller: .desktop)), applied: AppliedMessage())
         rig.coordinator.applyOutput()
         #expect(!driver.panGestureRecognizer.isEnabled)
-        rig.coordinator.scroll(lines: 1, at: .zero, time: 3)
+        rig.coordinator.scroll(lines: 1, at: .zero)
         await connection.expectInputs(expected, from: service)
 
         service.receive(.resized(.init(session: "s", seq: 6, cols: 20, rows: 8, controller: .you)), applied: AppliedMessage())
@@ -680,7 +1000,7 @@ import UIKit
         await rig.flush()
         #expect(!driver.panGestureRecognizer.isEnabled)
         #expect(rig.viewport.documentView.isScrollEnabled)
-        rig.coordinator.scroll(lines: 1, at: .zero, time: 3.5)
+        rig.coordinator.scroll(lines: 1, at: .zero)
         await connection.expectInputs(expected, from: service)
     }
 
@@ -693,20 +1013,20 @@ import UIKit
         await rig.flush()
         #expect(rig.coordinator.state.isMouseCaptured)
         #expect(rig.coordinator.click(at: .zero))
-        rig.coordinator.scroll(lines: 1, at: .zero, time: 1)
+        rig.coordinator.scroll(lines: 1, at: .zero)
         var expected = ["\u{1B}[<0;1;1M\u{1B}[<0;1;1m", "\u{1B}[<64;1;1M"]
         await connection.expectInputs(expected, from: service)
 
         output(service, seq: 2, text: "\u{1B}[?1002l\u{1B}[?1003h")
         await rig.flush()
         #expect(rig.coordinator.state.isMouseCaptured)
-        rig.coordinator.scroll(lines: -1, at: .zero, time: 1.5)
+        rig.coordinator.scroll(lines: -1, at: .zero)
         expected.append("\u{1B}[<65;1;1M")
         await connection.expectInputs(expected, from: service)
         output(service, seq: 3, text: "\u{1B}[?1003l")
         await rig.flush()
         #expect(!rig.coordinator.state.isMouseCaptured)
-        rig.coordinator.scroll(lines: 1, at: .zero, time: 2.0)
+        rig.coordinator.scroll(lines: 1, at: .zero)
         expected.append("\u{1B}[A")
         await connection.expectInputs(expected, from: service)
     }
@@ -726,7 +1046,7 @@ import UIKit
         #expect(rig.viewport.renderer.scrollDriver.panGestureRecognizer.isEnabled)
         #expect(!rig.viewport.documentView.isScrollEnabled)
         #expect(rig.coordinator.click(at: .zero))
-        rig.coordinator.scroll(lines: 1, at: .zero, time: 1)
+        rig.coordinator.scroll(lines: 1, at: .zero)
         var expected = ["\u{1B}[<0;1;1M\u{1B}[<0;1;1m", "\u{1B}[<64;1;1M"]
         await connection.expectInputs(expected, from: service)
 
@@ -741,7 +1061,7 @@ import UIKit
         #expect(rig.coordinator.stream.inputModes.mouseReporting)
         #expect(rig.coordinator.stream.inputModes.mouseTrackingMode == 1002)
         #expect(!rig.coordinator.stream.inputModes.altScreen)
-        rig.coordinator.scroll(lines: -1, at: .zero, time: 1.5)
+        rig.coordinator.scroll(lines: -1, at: .zero)
         expected.append("\u{1B}[<65;1;1M")
         await connection.expectInputs(expected, from: service)
 
@@ -753,7 +1073,7 @@ import UIKit
         #expect(!rig.coordinator.stream.inputModes.mouseReporting)
         #expect(rig.coordinator.stream.inputModes.mouseTrackingMode == nil)
         #expect(!rig.coordinator.click(at: .zero))
-        rig.coordinator.scroll(lines: 1, at: .zero, time: 2.0)
+        rig.coordinator.scroll(lines: 1, at: .zero)
         expected.append("\u{1B}[A")
         await connection.expectInputs(expected, from: service)
 
@@ -774,7 +1094,7 @@ import UIKit
         await rig.flush()
         #expect(rig.coordinator.state.isMouseCaptured)
         #expect(rig.coordinator.stream.inputModes.mouseTrackingMode == 1000)
-        rig.coordinator.scroll(lines: 1, at: .zero, time: 2.5)
+        rig.coordinator.scroll(lines: 1, at: .zero)
         await connection.expectInputs(expected + ["\u{1B}[<64;1;1M"], from: service)
     }
 
@@ -799,7 +1119,7 @@ import UIKit
         #expect(!rig.coordinator.stream.inputModes.bracketedPaste)
     }
 
-    @Test func programScrollGainStopsWhenControlMovesToDesktop() async throws {
+    @Test func programScrollStopsWhenControlMovesToDesktop() async throws {
         let connection = MockConnection(scripted: true)
         let service = await service(columns: 20, rows: 8, connection: connection)
         let rig = GhosttyTestRig(service: service)
@@ -814,8 +1134,8 @@ import UIKit
         view.scrollViewWillBeginDragging(driver)
         driver.contentOffset.y = center - view.rowHeight * 2 - 0.1
         view.scrollViewDidEndDragging(driver, willDecelerate: false)
-        #expect(delivered == [3])
-        let expected = [String(repeating: "\u{1B}[<64;1;1M", count: 3)]
+        #expect(delivered == [2])
+        let expected = [String(repeating: "\u{1B}[<64;1;1M", count: 2)]
         await connection.expectInputs(expected, from: service)
         service.receive(.resized(.init(session: "s", seq: 2, cols: 20, rows: 8, controller: .desktop)), applied: AppliedMessage())
         rig.coordinator.applyOutput()
@@ -824,12 +1144,13 @@ import UIKit
         view.scrollViewWillBeginDragging(driver)
         driver.contentOffset.y = center - view.rowHeight * 2 - 0.1
         view.scrollViewDidEndDragging(driver, willDecelerate: false)
-        #expect(delivered == [3])
+        #expect(delivered == [2])
         await connection.expectInputs(expected, from: service)
     }
 
     @Test func localHistoryPositionSurvivesOutputAndCanReturnToBottom() async throws {
-        let service = await service(columns: 40, rows: 10)
+        let host = ScrollReplyConnection(delay: 100)
+        let service = await service(columns: 40, rows: 10, connection: host)
         let rig = GhosttyTestRig(service: service)
         defer { rig.close() }
         try snapshot(service, text: (1...100).map { "history line \($0)\r\n" }.joined(), columns: 40, rows: 10)
@@ -837,12 +1158,16 @@ import UIKit
         await rig.waitForScrollback()
         let bottom = rig.text
         let document = rig.viewport.documentView
+        let firstLine = try #require(Int(rig.line(0).split(separator: " ").last ?? ""))
         rig.viewport.scrollViewWillBeginDragging(document)
-        document.contentOffset.y -= rig.viewport.renderer.rowHeight * 20
+        document.contentOffset.y -= rig.viewport.renderer.rowHeight * 12
         rig.viewport.scrollViewDidEndDragging(document, willDecelerate: false)
         await rig.waitForTextChange(from: bottom)
         let before = rig.text
-        #expect(before.contains("history line"))
+        let afterDrag = try #require(Int(rig.line(0).split(separator: " ").last ?? ""))
+        #expect(abs(firstLine - afterDrag - 12) <= 1)
+        await service.drainCommands()
+        #expect(await host.inputs.isEmpty)
         output(service, seq: 2, text: "new output\r\n")
         await rig.flush()
         #expect(rig.text == before, "History before: \(String(reflecting: before)); after: \(String(reflecting: rig.text))")
@@ -1671,6 +1996,9 @@ import UIKit
         #expect(rig.coordinator.state.isMouseCaptured)
         #expect(renderer.beginLongPressSelection(at: wordPoint))
         #expect(renderer.hasTouchSelection)
+        let pan = renderer.scrollDriver.panGestureRecognizer
+        #expect(!renderer.gestureRecognizerShouldBegin(pan))
+        #expect(renderer.scrollDriver.shouldBeginPan?(pan) == false)
         await connection.expectInputs([], from: service)
         #expect(service.rendererReplyCount == 0)
 
@@ -2786,7 +3114,6 @@ import UIKit
             (96, 28, 820, 620),
             (44, 22, 375, 480),
         ]
-        var scrollTime: TimeInterval = 1.0
         for (index, target) in transitions.enumerated() {
             rig.viewport.frame.size = CGSize(width: target.width, height: target.height)
             rig.viewport.setNeedsLayout()
@@ -2800,10 +3127,8 @@ import UIKit
             seq += 1
             await rig.flush()
 
-            rig.coordinator.scroll(lines: 3, at: CGPoint(x: 24, y: 24), time: scrollTime)
-            scrollTime += 0.5
-            rig.coordinator.scroll(lines: -2, at: CGPoint(x: 24, y: 24), time: scrollTime)
-            scrollTime += 0.5
+            rig.coordinator.scroll(lines: 3, at: CGPoint(x: 24, y: 24))
+            rig.coordinator.scroll(lines: -2, at: CGPoint(x: 24, y: 24))
 
             let cell = try #require(rig.viewport.cellSize)
             _ = rig.coordinator.click(at: CGPoint(x: cell.width * 7.5, y: cell.height * 0.5))
@@ -2952,7 +3277,7 @@ import UIKit
         #expect(probeGrids.last == expectedGrid)
     }
 
-    private func service(columns: Int = 40, rows: Int = 10, id: String = "s", connection: MockConnection? = nil) async -> TerminalSession {
+    private func service(columns: Int = 40, rows: Int = 10, id: String = "s", connection: (any CompanionConnection)? = nil) async -> TerminalSession {
         let service = TerminalSession(id: id, connection: connection ?? MockConnection(scripted: true))
         service.connectionChanged(.connected); service.attach(columns: columns, rows: rows)
         await service.drainCommands()
@@ -3088,4 +3413,35 @@ private final class ObservationFlag: @unchecked Sendable {
     private var triggered = false
     var value: Bool { lock.lock(); defer { lock.unlock() }; return triggered }
     func set() { lock.lock(); triggered = true; lock.unlock() }
+}
+
+// The test advances the host clock at each input frame, independently of the reply deadline.
+private actor ScrollReplyConnection: CompanionConnection {
+    private let delay: Int
+    private var now = 0
+    private var pending: [(due: Int, reply: AsyncStream<Void>.Continuation)] = []
+    private(set) var inputs: [(time: Int, bytes: [UInt8])] = []
+    private(set) var peakOutstanding = 0
+
+    init(delay: Int) { self.delay = delay }
+    func advance(to time: Int) {
+        now = time
+        while let first = pending.first, first.due <= time {
+            pending.removeFirst().reply.finish()
+        }
+    }
+    func run(secret: PairingSecret?, pairing: PairedComputer?, name: String, fingerprint: String, deliver: @escaping @Sendable (HostEvent) async -> Void) async {}
+    func stop(detaching: [String]) { advance(to: .max) }
+    func request(_ make: @Sendable (UInt64) -> Companion.ClientMessage) async throws -> JSONValue { try await submit(make).value }
+    func submit(_ make: @Sendable (UInt64) -> Companion.ClientMessage) async -> Task<JSONValue, Error> {
+        guard case .input(let request) = make(UInt64(inputs.count + 1)) else { return Task { .null } }
+        inputs.append((now, Array(request.data.data)))
+        let (stream, reply) = AsyncStream<Void>.makeStream()
+        pending.append((now + delay, reply))
+        peakOutstanding = max(peakOutstanding, pending.count)
+        return Task {
+            for await _ in stream {}
+            return .null
+        }
+    }
 }

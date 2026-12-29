@@ -1,5 +1,17 @@
 import Foundation
 import Observation
+import os
+
+struct ScrollDispatch: Sendable {
+    let cancelled: OSAllocatedUnfairLock<Bool>
+    private let deadline: ContinuousClock.Instant
+
+    init(cancelled: OSAllocatedUnfairLock<Bool>, deadline: ContinuousClock.Instant = .now + .milliseconds(100)) {
+        self.cancelled = cancelled
+        self.deadline = deadline
+    }
+    var isCurrent: Bool { ContinuousClock.now <= deadline && !cancelled.withLock { $0 } }
+}
 
 @MainActor @Observable
 final class TerminalSession {
@@ -88,6 +100,16 @@ final class TerminalSession {
     @ObservationIgnored private var rendererLive = false
     private var commands: Task<Void, Never>?
     private var commandEpoch = 0
+    private final class ScrollBatch {
+        let dispatch: ScrollDispatch
+        var bytes = Data()
+        init(dispatch: ScrollDispatch) { self.dispatch = dispatch }
+    }
+    static let scrollRequestLimit = 32
+    @ObservationIgnored private var scrollRequests = 0
+    @ObservationIgnored private var pendingScroll: ScrollBatch?
+    @ObservationIgnored private var scrollCancellation: OSAllocatedUnfairLock<Bool>?
+    @ObservationIgnored var stopScrolling: (() -> Void)?
     @ObservationIgnored var encodeKey: ((TerminalInputKey) -> [UInt8])?
     @ObservationIgnored var encodePaste: ((String) -> [UInt8])?
     @ObservationIgnored var encodeKeyOwner: UUID? {
@@ -133,6 +155,7 @@ final class TerminalSession {
         wantsAttachment = true
         let columns = min(512, max(20, columns)), rows = min(256, max(8, rows))
         let changed = desiredColumns != columns || desiredRows != rows
+        if changed { invalidateScroll() }
         desiredColumns = columns; desiredRows = rows
         guard state == .connected, !closed, sessionStopped != true else { return }
         if resumingAttach {
@@ -307,7 +330,11 @@ final class TerminalSession {
             connectionChanged(.disconnected)
         }
     }
-    private func cancelCommands() { commandEpoch += 1; commands?.cancel(); commands = nil }
+    private func cancelCommands() {
+        invalidateScroll()
+        scrollRequests = 0
+        commandEpoch += 1; commands?.cancel(); commands = nil
+    }
     func setTracksStartupActivity(_ active: Bool) {
         guard tracksStartupActivity != active else { return }
         tracksStartupActivity = active
@@ -404,6 +431,7 @@ final class TerminalSession {
         case .resized(let size):
             guard !snapshotting, let seq,
                   awaitingResize ? size.seq == seq && Int(size.cols) == columns && Int(size.rows) == rows : size.seq == seq + 1 else { resync(applied); return }
+            if columns != Int(size.cols) || rows != Int(size.rows) { invalidateScroll() }
             let resolved = size.controller.effective
             error = nil; awaitingResize = false; receivedControl = true; suspendedInBackground = false; self.seq = size.seq; columns = Int(size.cols); rows = Int(size.rows); controller = resolved
             heldControl = resolved == .you
@@ -477,6 +505,7 @@ final class TerminalSession {
         onActivityChange?()
     }
     func registerRenderer(_ owner: UUID) {
+        invalidateScroll()
         rendererOwner = owner
         rendererLive = false
         releaseReceipts()
@@ -496,6 +525,38 @@ final class TerminalSession {
         guard !receipts.isEmpty else { return }
         for (_, receipt) in receipts { Task { await receipt.applied() } }
         receipts = []
+    }
+    private func invalidateScroll() {
+        cancelScroll()
+        stopScrolling?()
+    }
+    func cancelScroll() {
+        scrollCancellation?.withLock { $0 = true }
+        scrollCancellation = nil
+        pendingScroll = nil
+    }
+    func sendScroll(_ bytes: [UInt8], while valid: @escaping @MainActor () -> Bool) {
+        guard canInput, !photos.locked, !bytes.isEmpty else { return }
+        if let pendingScroll, pendingScroll.dispatch.isCurrent, pendingScroll.bytes.count + bytes.count <= 1024 {
+            pendingScroll.bytes.append(contentsOf: bytes)
+            return
+        }
+        // Cover a 250 ms round trip at 120 Hz. Never spool overflow for a later reply.
+        guard scrollRequests < Self.scrollRequestLimit else { return }
+        let cancellation = scrollCancellation ?? OSAllocatedUnfairLock(initialState: false)
+        scrollCancellation = cancellation
+        let batch = ScrollBatch(dispatch: ScrollDispatch(cancelled: cancellation))
+        batch.bytes.append(contentsOf: bytes)
+        pendingScroll = batch
+        scrollRequests += 1
+        enqueue(awaitingReply: false, onFinish: { $0.scrollRequests -= 1 }) { session in
+            if session.pendingScroll === batch { session.pendingScroll = nil }
+            guard session.canInput, !session.photos.locked, valid(), batch.dispatch.isCurrent else { return nil }
+            let data = batch.bytes, id = session.id
+            return await session.connection.submitScroll(batch.dispatch) {
+                .input(.init(id: $0, session: id, data: .init(data)))
+            }
+        }
     }
     func send(_ bytes: [UInt8], allowed: Bool, returnsToLatest: Bool = true) {
         guard allowed, canInput, !photos.locked, !bytes.isEmpty else { return }
@@ -533,6 +594,7 @@ final class TerminalSession {
         if !current { photos.cancel(interrupted: true) }
         guard current != lastCanInput else { return }
         lastCanInput = current
+        invalidateScroll()
         onCanInputChange?(current)
     }
     private func markClosed() {
@@ -553,13 +615,29 @@ final class TerminalSession {
         onFailure: (@MainActor (TerminalSession) -> Void)? = nil,
         _ make: @escaping @Sendable (UInt64) -> Companion.ClientMessage
     ) {
-        let previous = commands, connection = connection, epoch = commandEpoch
+        pendingScroll = nil
+        enqueue(awaitingReply: awaitingReply, onSuccess: onSuccess, onFailure: onFailure) { session in
+            onSubmit?(session)
+            return await session.connection.submit(make)
+        }
+    }
+    private func enqueue(
+        awaitingReply: Bool,
+        onSuccess: (@MainActor (TerminalSession, JSONValue) -> Void)? = nil,
+        onFailure: (@MainActor (TerminalSession) -> Void)? = nil,
+        onFinish: (@MainActor (TerminalSession) -> Void)? = nil,
+        submit: @escaping @MainActor (TerminalSession) async -> Task<JSONValue, Error>?
+    ) {
+        let previous = commands, epoch = commandEpoch
         commands = Task { [weak self] in
             await previous?.value
             guard !Task.isCancelled, let self, self.state == .connected, self.commandEpoch == epoch else { return }
-            onSubmit?(self)
-            let reply = await connection.submit(make)
+            guard let reply = await submit(self) else {
+                if self.commandEpoch == epoch { onFinish?(self) }
+                return
+            }
             let settled = Task { [weak self] in
+                defer { if let self, self.commandEpoch == epoch { onFinish?(self) } }
                 do {
                     let value = try await reply.value
                     guard let self, self.commandEpoch == epoch else { return }

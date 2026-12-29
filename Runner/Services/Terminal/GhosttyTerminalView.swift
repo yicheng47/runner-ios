@@ -193,8 +193,6 @@ struct GhosttyTerminalView: UIViewRepresentable {
         private var appliedMetricsStyle: TerminalMetricsStyle?
         private var rebuildingStyle = false
         private var lastCanPaste = false
-        private var wheelBudget = TerminalWheelBudget()
-        private var wheelRemainder = 0.0
         private(set) var hoveredLinkURL: String?
         var openURL: @MainActor (URL) -> Void
         var onBeforePaste: () -> Void = {}
@@ -265,9 +263,9 @@ struct GhosttyTerminalView: UIViewRepresentable {
                 self.service.paste(text, allowed: self.service.canInput)
             }
             renderer.onScroll = { [weak self] lines, point in self?.scroll(lines: lines, at: point) }
-            renderer.onScrollBegan = { [weak self] in
-                self?.wheelBudget = TerminalWheelBudget()
-                self?.wheelRemainder = 0
+            renderer.onScrollCancelled = { [weak self] in
+                guard let self, service.encodeKeyOwner == inputOwner else { return }
+                service.cancelScroll()
             }
             renderer.delegate = self
             renderer.configuration = .init(backend: .inMemory(session), fontSize: Float(style.fontSize), scrollBehavior: .rowAtATime)
@@ -282,8 +280,9 @@ struct GhosttyTerminalView: UIViewRepresentable {
             view.onTap = { [weak self] point in _ = self?.click(at: point) }
             viewport = view
             synchronizeScrollRoute()
-            service.encodeKeyOwner = inputOwner
             service.registerRenderer(inputOwner)
+            service.encodeKeyOwner = inputOwner
+            service.stopScrolling = { [weak view] in view?.stopScrolling() }
             service.encodeKey = { [weak self] in self?.stream.inputModes.encode($0) ?? [] }
             service.encodePaste = { [weak self] in self?.stream.inputModes.paste($0) ?? [] }
             service.drawDraft = { [weak self] in self?.drawDraft($0) }
@@ -442,6 +441,7 @@ struct GhosttyTerminalView: UIViewRepresentable {
             viewport?.resetDocument()
         }
         func terminalDidDetachSurface() {
+            viewport?.stopScrolling()
             clearCommittedDraftHold()
             state.terminalDidDetachSurface()
             if !rebuildingStyle { updateRendererLiveness() }
@@ -457,10 +457,10 @@ struct GhosttyTerminalView: UIViewRepresentable {
             view.setGrid(columns: service.columns, rows: service.rows)
         }
 
-        private var routesMouseWheel: Bool { service.canInput && state.isMouseCaptured && stream.inputModes.mouseReporting }
-        private var routesAlternateScroll: Bool { service.canInput && !stream.inputModes.mouseReporting && stream.inputModes.altScreen && stream.inputModes.alternateScroll }
-        private var routesToProgram: Bool { routesMouseWheel || routesAlternateScroll }
-        private func synchronizeScrollRoute() { viewport?.setProgramRoute(routesToProgram) }
+        private var scrollRoute: TerminalScrollRoute {
+            stream.inputModes.scrollRoute(canInput: service.canInput)
+        }
+        private func synchronizeScrollRoute() { viewport?.setScrollRoute(scrollRoute) }
         func terminalDidUpdateScrollbar(_ scrollbar: TerminalScrollbar) {
             state.terminalDidUpdateScrollbar(scrollbar)
             viewport?.updateScrollbar(scrollbar)
@@ -509,12 +509,15 @@ struct GhosttyTerminalView: UIViewRepresentable {
             }
         }
         private func feed(_ bytes: ArraySlice<UInt8>) {
+            let before = stream.inputModes
             let translated = stream.feed(bytes, maxRepeat: service.columns * service.rows * 2)
-            if stream.takeReset() { viewport?.renderer.clearTouchSelection() }
+            let reset = stream.takeReset()
+            if reset || before != stream.inputModes { viewport?.stopScrolling() }
+            if reset { viewport?.renderer.clearTouchSelection() }
             if !translated.isEmpty { session.receive(Data(translated)) }
         }
         private func cell(at point: CGPoint) -> (column: Int, row: Int, x: Int, y: Int)? {
-            guard let view = viewport,
+            guard let view = viewport, point.x.isFinite, point.y.isFinite,
                   let cell = view.cellSize,
                   cell.width > 0, cell.height > 0,
                   cell.width.isFinite, cell.height.isFinite
@@ -588,24 +591,26 @@ struct GhosttyTerminalView: UIViewRepresentable {
             }
             return true
         }
-        func scroll(lines: Int, at point: CGPoint, time: TimeInterval = CACurrentMediaTime()) {
-            guard lines != 0, viewport != nil else { return }
-            if routesMouseWheel, let cell = cell(at: point) {
-                guard let lines = consumeWheelLines(lines, at: time) else { return }
-                service.send(stream.inputModes.wheel(lines: lines, column: cell.column, row: cell.row, pixelX: cell.x, pixelY: cell.y), allowed: true, returnsToLatest: false)
-            } else if routesAlternateScroll {
-                guard let lines = consumeWheelLines(lines, at: time) else { return }
-                service.send(stream.inputModes.alternateScroll(lines: lines), allowed: true, returnsToLatest: false)
-            } else {
-                wheelRemainder = 0
-                synchronizeScrollRoute()
+        func scroll(lines: Int, at point: CGPoint) {
+            guard lines != 0, service.encodeKeyOwner == inputOwner else { return }
+            let route = scrollRoute, modes = stream.inputModes
+            let bytes: [UInt8]
+            switch route {
+            case .history: return
+            case .wheel:
+                guard let cell = cell(at: point) else { return }
+                bytes = modes.wheel(lines: lines, column: cell.column, row: cell.row, pixelX: cell.x, pixelY: cell.y)
+            case .arrows:
+                bytes = modes.alternateScroll(lines: lines)
             }
-        }
-        private func consumeWheelLines(_ lines: Int, at time: TimeInterval) -> Int? {
-            wheelRemainder += wheelBudget.clamp(Double(lines), at: time)
-            let rounded = Int(wheelRemainder)
-            wheelRemainder -= Double(rounded)
-            return rounded == 0 ? nil : rounded
+            service.sendScroll(bytes) { [weak self] in
+                guard let self, let view = viewport, view.window != nil, view.isUserInteractionEnabled,
+                      service.encodeKeyOwner == inputOwner, state.surface != nil, !view.renderer.hasActiveSelectionOrMenu else { return false }
+                // SwiftUI may not have applied the latest mode change yet.
+                if consumed < service.outputStart + service.output.count { applyOutput() }
+                return revision == service.revision && consumed == service.outputStart + service.output.count
+                    && stream.inputModes == modes && scrollRoute == route
+            }
         }
         func close() {
             generation += 1
@@ -620,6 +625,8 @@ struct GhosttyTerminalView: UIViewRepresentable {
                 service.clearSelection = nil
                 service.onCanInputChange = nil
                 service.returnToLatest = nil
+                service.cancelScroll()
+                service.stopScrolling = nil
                 service.encodeKeyOwner = nil
             }
             state.isSurfaceVisible = false
@@ -629,11 +636,9 @@ struct GhosttyTerminalView: UIViewRepresentable {
             viewport?.renderer.clearTouchSelection()
             viewport?.renderer.setSurfaceVisible(false)
             viewport?.stopScrolling()
-            viewport?.renderer.onTouchDown = nil
-            viewport?.renderer.onTouchEnd = nil
             viewport?.renderer.onLongPressBegan = nil
             viewport?.renderer.onScroll = nil
-            viewport?.renderer.onScrollBegan = nil
+            viewport?.renderer.onScrollCancelled = nil
             viewport?.renderer.onPaste = nil
             viewport?.renderer.canPaste = { false }
             viewport?.renderer.readText = nil
@@ -656,7 +661,9 @@ final class GhosttyViewport: UIView, UIScrollViewDelegate, UIGestureRecognizerDe
     let renderer: DisplayTerminalView
     let documentView: UIScrollView = TerminalDocumentScrollView()
     private let content = UIView()
-    var cellSize: CGSize?
+    var cellSize: CGSize? {
+        didSet { if cellSize != oldValue { stopScrolling() } }
+    }
     var onGrid: ((TerminalGrid) -> Void)?
     var onLayout: (() -> Void)?
     var onWindowChange: (() -> Void)?
@@ -669,8 +676,8 @@ final class GhosttyViewport: UIView, UIScrollViewDelegate, UIGestureRecognizerDe
     private var synchronizing = false
     private var documentActive = false
     private var documentCoasting = false
-    private var programRoute = false
-    private var lastMomentumCatchAt: TimeInterval?
+    private var scrollRoute: TerminalScrollRoute = .history
+    private var programRoute: Bool { scrollRoute != .history }
     private var tapBeganWithSelection = false
     var onTap: ((CGPoint) -> Void)?
     var onPinchFontSize: ((Int) -> Void)?
@@ -719,11 +726,15 @@ final class GhosttyViewport: UIView, UIScrollViewDelegate, UIGestureRecognizerDe
         addSubview(documentView)
         documentView.addSubview(content)
         content.addSubview(renderer)
-        renderer.setProgramScrolling(false)
-        renderer.onTouchDown = { [weak self] time in _ = self?.catchMomentum(at: time) }
-        renderer.onTouchEnd = { [weak self] time in self?.finishMomentumCatch(at: time) }
+        let observer = TerminalTouchObserver()
+        observer.cancelsTouchesInView = false
+        observer.delaysTouchesBegan = false
+        observer.delaysTouchesEnded = false
+        addGestureRecognizer(observer)
+        NotificationCenter.default.addObserver(self, selector: #selector(stopScrolling), name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(stopScrolling), name: UIApplication.didEnterBackgroundNotification, object: nil)
         renderer.onLongPressBegan = { [weak self] in
-            self?.lastMomentumCatchAt = nil
+            self?.renderer.momentumCatchAt = nil
             self?.stopScrolling()
         }
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
@@ -765,10 +776,10 @@ final class GhosttyViewport: UIView, UIScrollViewDelegate, UIGestureRecognizerDe
             renderer.layoutIfNeeded()
         }
     }
-    func setProgramRoute(_ enabled: Bool) {
-        guard programRoute != enabled else { return }
+    func setScrollRoute(_ route: TerminalScrollRoute) {
+        guard scrollRoute != route else { return }
         stopScrolling()
-        programRoute = enabled
+        scrollRoute = route
         awaitingScrollbar = false
         lastSentRow = scrollbar.offset
         applyRoute()
@@ -776,14 +787,16 @@ final class GhosttyViewport: UIView, UIScrollViewDelegate, UIGestureRecognizerDe
     }
     private func applyRoute() {
         documentView.isScrollEnabled = !programRoute
-        renderer.setProgramScrolling(programRoute)
+        renderer.setScrollRoute(scrollRoute)
     }
     func setGrid(columns: Int, rows: Int) {
+        if self.columns != columns || self.rows != rows { stopScrolling() }
         self.columns = columns; self.rows = rows
         positionRenderer()
     }
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        if window == nil { stopScrolling() }
         onWindowChange?()
     }
     override func layoutSubviews() {
@@ -828,6 +841,7 @@ final class GhosttyViewport: UIView, UIScrollViewDelegate, UIGestureRecognizerDe
         }
     }
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        if documentCoasting || scrollView.isDecelerating { renderer.recordDragCatch() }
         renderer.dismissBlankMenuIfNeeded()
         documentActive = true
         documentCoasting = false
@@ -844,6 +858,7 @@ final class GhosttyViewport: UIView, UIScrollViewDelegate, UIGestureRecognizerDe
         renderer.requestScrollFrame()
     }
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        renderer.dragCatchPending = false
         documentCoasting = decelerate
         if !decelerate { documentActive = false; synchronizeDocument() }
     }
@@ -861,31 +876,44 @@ final class GhosttyViewport: UIView, UIScrollViewDelegate, UIGestureRecognizerDe
         _ = renderer.scrollToRow(UInt(geometry.maxRow))
         renderer.requestScrollFrame()
     }
-    func stopScrolling() {
+    @objc func stopScrolling() {
         documentActive = false
         documentCoasting = false
         synchronizing = true
-        documentView.setContentOffset(documentView.contentOffset, animated: false)
+        documentView.stopScrollingAndZooming()
         documentView.panGestureRecognizer.isEnabled = false
         documentView.panGestureRecognizer.isEnabled = !programRoute
         synchronizing = false
         renderer.stopScrolling()
     }
+    func touchDown(at point: CGPoint, multiple: Bool) {
+        if multiple {
+            stopScrolling()
+            return
+        }
+        if renderer.dragCatchPending {
+            renderer.dragCatchPending = false
+        } else {
+            renderer.momentumCatchAt = nil
+            if !catchMomentum(at: CACurrentMediaTime()) { renderer.onScrollCancelled?() }
+        }
+        renderer.touchOrigin = point
+    }
     @discardableResult func catchMomentum(at time: TimeInterval) -> Bool {
         guard documentCoasting || documentView.isDecelerating || renderer.isCoasting else { return false }
-        lastMomentumCatchAt = time
+        renderer.momentumCatchAt = time
         documentActive = false
         documentCoasting = false
         synchronizing = true
-        documentView.setContentOffset(documentView.contentOffset, animated: false)
+        documentView.stopScrollingAndZooming()
         synchronizing = false
         renderer.catchMomentum()
         return true
     }
     func consumeMomentumCatch(at time: TimeInterval) -> Bool {
-        guard let caught = lastMomentumCatchAt else { return false }
-        lastMomentumCatchAt = nil
-        return time - caught < 0.4
+        guard let caught = renderer.momentumCatchAt else { return false }
+        renderer.momentumCatchAt = nil
+        return time >= caught
     }
     @objc private func pinched(_ recognizer: UIPinchGestureRecognizer) {
         handlePinch(state: recognizer.state, scale: recognizer.scale)
@@ -931,9 +959,33 @@ final class GhosttyViewport: UIView, UIScrollViewDelegate, UIGestureRecognizerDe
         }
         onTap?(point)
     }
-    func finishMomentumCatch(at time: TimeInterval) {
-        // The recognizer consumes a catch before a deliberate follow-up tap.
-        DispatchQueue.main.async { [weak self] in _ = self?.consumeMomentumCatch(at: time) }
+}
+
+// Observe the very first location and additional fingers even after a scroll view takes the pan.
+final class TerminalTouchObserver: UIGestureRecognizer {
+    private var activeTouches: Set<ObjectIdentifier> = []
+    override func reset() { super.reset(); activeTouches.removeAll() }
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let viewport = view as? GhosttyViewport, let touch = touches.first else { return }
+        activeTouches.formUnion(touches.map(ObjectIdentifier.init))
+        viewport.touchDown(at: touch.location(in: viewport.renderer), multiple: activeTouches.count > 1)
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        finish(touches)
+    }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        (view as? GhosttyViewport)?.stopScrolling()
+        finish(touches)
+    }
+    private func finish(_ touches: Set<UITouch>) {
+        activeTouches.subtract(touches.map(ObjectIdentifier.init))
+        guard activeTouches.isEmpty else { return }
+        let renderer = (view as? GhosttyViewport)?.renderer
+        renderer?.touchOrigin = nil
+        renderer?.dragCatchPending = false
+        state = .failed
     }
 }
 
@@ -944,27 +996,34 @@ final class DisplayTerminalView: UITerminalView, UIScrollViewDelegate {
     var onPaste: ((String) -> Void)?
     var onLongPressBegan: (() -> Void)?
     var onScroll: ((Int, CGPoint) -> Void)?
-    var onScrollBegan: (() -> Void)?
-    var onTouchDown: ((TimeInterval) -> Void)?
-    var onTouchEnd: ((TimeInterval) -> Void)?
-    private var programScrolling = false
+    var onScrollCancelled: (() -> Void)?
+    var touchOrigin: CGPoint? {
+        didSet { if scrolling, let touchOrigin { scrollPoint = touchOrigin } }
+    }
+    var momentumCatchAt: TimeInterval?
+    var dragCatchPending = false
+
+    // UIKit can start the next drag before the ancestor sees the same touch.
+    func recordDragCatch() {
+        momentumCatchAt = CACurrentMediaTime()
+        dragCatchPending = true
+    }
+    private var scrollRoute: TerminalScrollRoute = .history
+    private var programScrolling: Bool { scrollRoute != .history }
     private(set) var isBlankMenuPresented = false
     private(set) var lastBuiltMenuTitles: [String] = []
     private(set) var menuBuildCount = 0
     private var suppressMenuBuildTracking = false
     private var selectedTextSnapshot: String?
-    var isCoasting: Bool { coasting || scrollDriver.isDecelerating }
+    var isCoasting: Bool { motion.isCoasting }
     var scrollTime: () -> TimeInterval = CACurrentMediaTime
     var rowHeight: CGFloat = 16
     let scrollDriver = TerminalScrollDriver()
-    private var remainder: CGFloat = 0
+    private var motion = TerminalScrollMotion()
     private var lastOffsetY: CGFloat = 0
     private var scrollPoint = CGPoint.zero
     private var scrolling = false
     private var recentering = false
-    private var coasting = false
-    private var velocityGain = TerminalScrollVelocityGain()
-    private var tailCutoff = TerminalScrollTailCutoff()
     private(set) var scrollFrame: CADisplayLink?
     override var canBecomeFirstResponder: Bool { false }
     override func toggleSoftwareKeyboard() {}
@@ -996,13 +1055,10 @@ final class DisplayTerminalView: UITerminalView, UIScrollViewDelegate {
         if touches.contains(where: { isSelectionHandle($0.view) }) {
             isBlankMenuPresented = false
         }
-        onTouchDown?(CACurrentMediaTime())
     }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {}
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { onTouchEnd?(CACurrentMediaTime()) }
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        DispatchQueue.main.async { [weak self] in self?.onTouchEnd?(CACurrentMediaTime()) }
-    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {}
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {}
     override var accessibilityValue: String? {
         get { readText?() }
         set { super.accessibilityValue = newValue }
@@ -1016,7 +1072,7 @@ final class DisplayTerminalView: UITerminalView, UIScrollViewDelegate {
         scrollDriver.delegate = self
         scrollDriver.shouldBeginPan = { [weak self] pan in
             guard let self else { return false }
-            return self.programScrolling && !self.shouldSuppressScrollPan(pan)
+            return self.programScrolling && !self.hasTouchSelection && !self.shouldSuppressScrollPan(pan)
         }
         scrollDriver.backgroundColor = .clear
         scrollDriver.contentInsetAdjustmentBehavior = .never
@@ -1025,6 +1081,7 @@ final class DisplayTerminalView: UITerminalView, UIScrollViewDelegate {
         scrollDriver.scrollsToTop = false
         scrollDriver.isDirectionalLockEnabled = true
         scrollDriver.bounces = false
+        scrollDriver.decelerationRate = .fast
         scrollDriver.accessibilityElementsHidden = true
         addSubview(scrollDriver)
         let pan = scrollDriver.panGestureRecognizer
@@ -1134,6 +1191,7 @@ final class DisplayTerminalView: UITerminalView, UIScrollViewDelegate {
     }
     @discardableResult
     func selectAllBuffer(at point: CGPoint = .zero) -> Bool {
+        onLongPressBegan?()
         isBlankMenuPresented = false
         selectedTextSnapshot = nil
         if let action = super.touchMenuItems(for: .init(sourcePoint: point))
@@ -1342,17 +1400,17 @@ final class DisplayTerminalView: UITerminalView, UIScrollViewDelegate {
             stopScrolling()
         }
     }
-    func setProgramScrolling(_ enabled: Bool) {
-        if programScrolling != enabled { stopScrolling() }
-        programScrolling = enabled
-        scrollDriver.panGestureRecognizer.isEnabled = enabled
+    func setScrollRoute(_ route: TerminalScrollRoute) {
+        if scrollRoute != route { stopScrolling() }
+        scrollRoute = route
+        scrollDriver.panGestureRecognizer.isEnabled = programScrolling
     }
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === scrollDriver.panGestureRecognizer {
-            return programScrolling && !shouldSuppressScrollPan(scrollDriver.panGestureRecognizer)
+            return programScrolling && !hasTouchSelection && !shouldSuppressScrollPan(scrollDriver.panGestureRecognizer)
         }
         if gestureRecognizer === selectionLongPressRecognizer {
-            guard super.gestureRecognizerShouldBegin(gestureRecognizer) else { return false }
+            guard momentumCatchAt == nil, super.gestureRecognizerShouldBegin(gestureRecognizer) else { return false }
             let point = gestureRecognizer.location(in: self)
             onLongPressBegan?()
             if hasVisibleText(at: point) {
@@ -1367,60 +1425,62 @@ final class DisplayTerminalView: UITerminalView, UIScrollViewDelegate {
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
-        guard programScrolling else { return }
+        guard programScrolling, !hasTouchSelection else { return }
+        if isCoasting || scrollView.isDecelerating { recordDragCatch() }
         dismissBlankMenuIfNeeded()
-        remainder = 0
-        coasting = false
-        velocityGain = TerminalScrollVelocityGain()
-        tailCutoff = TerminalScrollTailCutoff()
-        onScrollBegan?()
+        onScrollCancelled?()
+        motion = TerminalScrollMotion()
         lastOffsetY = scrollView.contentOffset.y
-        scrollPoint = scrollView.panGestureRecognizer.location(in: self)
+        scrollPoint = touchOrigin ?? scrollView.panGestureRecognizer.location(in: self)
         scrolling = true
     }
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard scrolling, programScrolling, !recentering, rowHeight > 0, rowHeight.isFinite else { return }
+        guard scrolling, programScrolling, !recentering else { return }
+        guard scrollView.panGestureRecognizer.numberOfTouches <= 1, !hasActiveSelectionOrMenu else {
+            stopScrolling()
+            return
+        }
         let delta = lastOffsetY - scrollView.contentOffset.y
         lastOffsetY = scrollView.contentOffset.y
-        let now = scrollTime()
-        if coasting {
-            if tailCutoff.shouldStop(delta: delta, at: now, rowHeight: rowHeight) {
-                let needsFrame = scrollFrame != nil
-                stopScrolling()
-                if needsFrame { requestScrollFrame() }
-                return
-            }
-        } else { tailCutoff = TerminalScrollTailCutoff() }
-        if scrollView.panGestureRecognizer.numberOfTouches > 0 {
-            scrollPoint = scrollView.panGestureRecognizer.location(in: self)
+        let step = motion.move(delta: delta, rowHeight: rowHeight, route: scrollRoute, at: scrollTime())
+        if step.reversed { onScrollCancelled?() }
+        if step.lines != 0 { onScroll?(step.lines, scrollPoint) }
+        if step.finished { finishScrolling() }
+    }
+    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        if scrollRoute != .wheel || !motion.coast(at: scrollTime()) {
+            scrolling = false
+            targetContentOffset.pointee = scrollView.contentOffset
         }
-        remainder += delta * TerminalScrollVelocityGain.baseGain * velocityGain.multiplier(delta: delta, at: now) / rowHeight
-        let lines = Int(remainder)
-        remainder -= CGFloat(lines)
-        if lines != 0 { onScroll?(lines, scrollPoint) }
     }
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        coasting = decelerate
-        if !decelerate { scrolling = false; recenterIfIdle() }
+        dragCatchPending = false
+        if scrolling && scrollView.panGestureRecognizer.state == .cancelled {
+            stopScrolling()
+        } else if !scrolling || !decelerate || scrollRoute != .wheel || !motion.coast(at: scrollTime()) {
+            finishScrolling()
+        }
     }
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-        coasting = false
+        finishScrolling()
+    }
+    private func finishScrolling() {
         scrolling = false
+        motion = TerminalScrollMotion()
+        scrollPoint = .zero
+        touchOrigin = nil
+        if scrollDriver.isDecelerating { scrollDriver.stopScrollingAndZooming() }
         recenterIfIdle()
     }
     func catchMomentum() {
-        scrolling = false
-        coasting = false
-        remainder = 0
-        scrollDriver.setContentOffset(scrollDriver.contentOffset, animated: false)
+        onScrollCancelled?()
+        finishScrolling()
     }
     func stopScrolling() {
-        scrolling = false
-        coasting = false
-        remainder = 0
+        dragCatchPending = false
+        catchMomentum()
         scrollFrame?.invalidate()
         scrollFrame = nil
-        scrollDriver.setContentOffset(scrollDriver.contentOffset, animated: false)
         scrollDriver.panGestureRecognizer.isEnabled = false
         scrollDriver.panGestureRecognizer.isEnabled = programScrolling
         recenterIfIdle()

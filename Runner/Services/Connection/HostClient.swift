@@ -80,6 +80,7 @@ protocol CompanionConnection: PhotoChannel {
              deliver: @escaping @Sendable (HostEvent) async -> Void) async
     func request(_ make: @Sendable (UInt64) -> Companion.ClientMessage) async throws -> JSONValue
     func submit(_ make: @Sendable (UInt64) -> Companion.ClientMessage) async -> Task<JSONValue, Error>
+    func submitScroll(_ scroll: ScrollDispatch, _ make: @Sendable (UInt64) -> Companion.ClientMessage) async -> Task<JSONValue, Error>
     func probe() async
     func probeActiveRoute(_ route: RouteKind, timeout: Double) async -> DirectProbeResult?
     func notifyPolicyChanged() async
@@ -90,6 +91,10 @@ protocol CompanionConnection: PhotoChannel {
 extension CompanionConnection {
     func submit(on generation: UInt64, _ make: @Sendable (UInt64) -> Companion.ClientMessage) async throws -> Task<JSONValue, Error> {
         throw RouteFailure(state: .disconnected)
+    }
+    func submitScroll(_ scroll: ScrollDispatch, _ make: @Sendable (UInt64) -> Companion.ClientMessage) async -> Task<JSONValue, Error> {
+        guard scroll.isCurrent else { return Task { .null } }
+        return await submit(make)
     }
     func probe() async {}
     func probeActiveRoute(_ route: RouteKind, timeout: Double) async -> DirectProbeResult? { nil }
@@ -322,7 +327,12 @@ actor HostClient: CompanionConnection {
     private var paused = false
     private var pending: [UInt64: AsyncThrowingStream<JSONValue, Error>.Continuation] = [:]
     private var timeouts: [UInt64: Task<Void, Never>] = [:]
-    private var outgoing: [(bytes: Data, pingID: UInt64?)] = []
+    private struct QueuedScroll {
+        let id: UInt64
+        let dispatch: ScrollDispatch
+    }
+    private var outgoing: [(bytes: Data, pingID: UInt64?, scroll: QueuedScroll?)] = []
+    private var sendingScroll: QueuedScroll?
     private var queuedBytes = 0
     private var sendingMessage = false
     private var sendingPingID: UInt64?
@@ -2300,20 +2310,26 @@ actor HostClient: CompanionConnection {
         catch { return Task { throw error } }
     }
 
+    func submitScroll(_ scroll: ScrollDispatch, _ make: @Sendable (UInt64) -> Companion.ClientMessage) async -> Task<JSONValue, Error> {
+        guard scroll.isCurrent else { return Task { .null } }
+        do { return try dispatch(make, scroll: scroll) }
+        catch { return Task { throw error } }
+    }
+
     func submit(on generation: UInt64, _ make: @Sendable (UInt64) -> Companion.ClientMessage) async throws -> Task<JSONValue, Error> {
         try check(generation)
         return try dispatch(make)
     }
 
     // A thrown error precedes enqueue. Once returned, the reply task may fail after delivery.
-    private func dispatch(_ make: @Sendable (UInt64) -> Companion.ClientMessage) throws -> Task<JSONValue, Error> {
+    private func dispatch(_ make: @Sendable (UInt64) -> Companion.ClientMessage, scroll: ScrollDispatch? = nil) throws -> Task<JSONValue, Error> {
         guard ready, !stopped else { throw RouteFailure(state: .disconnected) }
         let id = nextID; nextID += 1
         let message = make(id), token = generation
         guard message.supported(by: features) else {
             throw ServiceFailure(code: "unknownRequest", message: AppLocale.string("The computer does not serve \(message.requestName)."))
         }
-        try enqueue(message)
+        try enqueue(message, scroll: scroll.map { QueuedScroll(id: id, dispatch: $0) })
         let (reply, continuation) = AsyncThrowingStream<JSONValue, Error>.makeStream()
         pending[id] = continuation
         let timeout = message.uploadTimeout ? max(requestTimeout, 30) : requestTimeout
@@ -2381,7 +2397,7 @@ actor HostClient: CompanionConnection {
         echoLogDeadline?.cancel(); echoLogDeadline = nil; echo = EchoLatency()
         endDetachFlush()
         writer?.task.cancel(); writer = nil
-        outgoing = []; queuedBytes = 0; sendingMessage = false; sendingPingID = nil; channel = nil; channelProgress = 0
+        outgoing = []; queuedBytes = 0; sendingMessage = false; sendingPingID = nil; sendingScroll = nil; channel = nil; channelProgress = 0
         failPending()
         return oldWriter
     }
@@ -2695,11 +2711,11 @@ actor HostClient: CompanionConnection {
         guard token == generation, !stopped, !Task.isCancelled else { throw RouteFailure(state: .reconnecting) }
     }
 
-    private func enqueue(_ message: Companion.ClientMessage) throws {
+    private func enqueue(_ message: Companion.ClientMessage, scroll: QueuedScroll? = nil) throws {
         let bytes = try JSONEncoder().encode(message)
         guard queuedBytes + bytes.count <= 1_048_576 else { throw RouteFailure(state: .busy) }
         let pingID: UInt64? = if case .ping(let ping) = message { ping.id } else { nil }
-        outgoing.append((bytes, pingID)); queuedBytes += bytes.count
+        outgoing.append((bytes, pingID, scroll)); queuedBytes += bytes.count
         switch message {
         case .input(let input): echo.input(input.session, at: .now)
         case .attach(let attach): echo.forget(attach.session)
@@ -2761,6 +2777,15 @@ actor HostClient: CompanionConnection {
             if !sendingMessage, !outgoing.isEmpty {
                 let item = outgoing.removeFirst(); queuedBytes -= item.bytes.count
                 try channel?.queue(item.bytes); sendingMessage = true; sendingPingID = item.pingID
+                sendingScroll = item.scroll
+            }
+            // Credit can stall the writer after submission. Once the first byte leaves, finish the message.
+            if let scroll = sendingScroll, !scroll.dispatch.isCurrent {
+                channel?.discardUnsentOutgoing()
+                sendingScroll = nil
+                sendingMessage = false
+                finish(scroll.id, .success(.null))
+                continue
             }
             let queuedBefore = channel?.outgoingMessageBytes ?? 0
             guard let frame = try channel?.nextFrame() else {
@@ -2768,6 +2793,7 @@ actor HostClient: CompanionConnection {
                 return sendingMessage
             }
             let queuedAfter = channel?.outgoingMessageBytes ?? 0
+            if queuedAfter < queuedBefore { sendingScroll = nil }
             if queuedAfter < queuedBefore, let pingID = sendingPingID {
                 sendingPingID = nil
                 recordPing(pingID, at: .now)
@@ -2852,7 +2878,7 @@ actor HostClient: CompanionConnection {
             if generation == token, flushingDetach, channel != nil, activeRoute != nil {
                 channel?.discardUnsentOutgoing()
                 sendingMessage = channel?.hasOutgoingMessage == true
-                sendingPingID = nil
+                sendingPingID = nil; sendingScroll = nil
                 outgoing = []; queuedBytes = 0
                 for session in sessions { let id = nextID; nextID += 1; try? enqueue(.detach(.init(id: id, session: session))) }
                 nextWriter += 1

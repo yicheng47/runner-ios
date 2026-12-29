@@ -15,54 +15,50 @@ struct TerminalScrollDocument {
     }
 }
 
-struct TerminalScrollVelocityGain {
-    static let baseGain = 1.5
-    private var time: TimeInterval?
-    private var speed: Double?
-    private var direction = 0.0
+enum TerminalScrollRoute {
+    case history, wheel, arrows
+}
 
-    static func multiplier(speed: Double) -> Double {
-        1 + min(1, max(0, (speed - 900) / 2600)) * 2.5
+struct TerminalScrollMotion {
+    private var remainder: CGFloat = 0
+    private var direction: FloatingPointSign?
+    private var arrowCredit = 3.0
+    private var lastArrowTime: TimeInterval?
+    private var lastWheelStep: TimeInterval?
+    private var coastDeadline: TimeInterval?
+    private var coastRemaining = 12
+    var isCoasting: Bool { coastDeadline != nil }
+
+    mutating func coast(at time: TimeInterval) -> Bool {
+        if isCoasting { return true }
+        // UIKit can retain velocity through a stationary hold before lift.
+        guard let lastWheelStep, time - lastWheelStep <= 0.08 else { return false }
+        coastDeadline = time + 0.18
+        return true
     }
-    mutating func multiplier(delta: Double, at now: TimeInterval) -> Double {
-        if delta != 0 {
-            let nextDirection = delta.sign == .minus ? -1.0 : 1.0
-            if direction != 0, nextDirection != direction { time = nil; speed = nil }
-            direction = nextDirection
+
+    mutating func move(delta: CGFloat, rowHeight: CGFloat, route: TerminalScrollRoute, at time: TimeInterval) -> (lines: Int, reversed: Bool, finished: Bool) {
+        guard route != .history, rowHeight.isFinite, rowHeight > 0, delta.isFinite, delta != 0 else { return (0, false, false) }
+        let reversed = direction != nil && direction != delta.sign
+        if let coastDeadline, time >= coastDeadline || reversed { return (0, reversed, true) }
+        if reversed { remainder = 0; lastWheelStep = nil }
+        direction = delta.sign
+        remainder += delta / rowHeight
+        let whole = (abs(remainder) + 1e-9).rounded(.down)
+        let sign = delta < 0 ? -1 : 1
+        remainder -= CGFloat(sign) * whole
+        var count = Int(min(whole, 64))
+        if route == .arrows {
+            if let lastArrowTime { arrowCredit = min(3, arrowCredit + max(0, time - lastArrowTime) * 24) }
+            lastArrowTime = time
+            count = min(count, Int(arrowCredit))
+            arrowCredit -= Double(count)
+        } else if isCoasting {
+            count = min(count, coastRemaining)
+            coastRemaining -= count
+        } else if count > 0 {
+            lastWheelStep = time
         }
-        defer { time = now }
-        guard let time, now > time else { return Self.multiplier(speed: speed ?? 0) }
-        let sample = abs(delta) / (now - time)
-        speed = speed.map { $0 * 0.7 + sample * 0.3 } ?? sample
-        return Self.multiplier(speed: speed!)
-    }
-}
-
-struct TerminalScrollTailCutoff {
-    private var time: TimeInterval?
-    private var speed: Double?
-
-    mutating func shouldStop(delta: Double, at now: TimeInterval, rowHeight: Double) -> Bool {
-        defer { time = now }
-        guard let time, now > time else { return false }
-        let sample = abs(delta) / (now - time)
-        speed = speed.map { $0 * 0.7 + sample * 0.3 } ?? sample
-        return speed! < 6 * rowHeight
-    }
-}
-
-struct TerminalWheelBudget {
-    static let reportsPerSecond = 60.0
-    static let burstSeconds = 0.08
-    private var tokens = reportsPerSecond * burstSeconds
-    private var time: TimeInterval?
-
-    mutating func clamp(_ rows: Double, at now: TimeInterval) -> Double {
-        let capacity = Self.reportsPerSecond * Self.burstSeconds
-        if let time { tokens = min(capacity, tokens + max(0, now - time) * Self.reportsPerSecond) }
-        time = now
-        let allowed = min(abs(rows), tokens)
-        tokens -= allowed
-        return rows < 0 ? -allowed : allowed
+        return (sign * count, reversed, coastRemaining == 0)
     }
 }
