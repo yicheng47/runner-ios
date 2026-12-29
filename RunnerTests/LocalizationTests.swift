@@ -1106,8 +1106,7 @@ struct LocalizationTests {
             #expect(abs(plus.minX - (375 - send.maxX)) <= 1)
             #expect(editor.minX >= plus.maxX && editor.maxX <= send.minX && editor.width > 90)
 
-            // 3. TerminalComposePanel at 375 pt + XL + AX1 and AX5 stacks the Return hint full-width above Cancel and Send,
-            // and expands the Send capsule to enclose its scaled text glyphs cleanly even under constrained height.
+            // 3. Keep Cancel and Send aligned at 375 pt with large accessibility text.
             let composeHandle = TerminalComposeHandle()
             for (dt, minSendHeight): (DynamicTypeSize, CGFloat) in [(.accessibility1, 40), (.accessibility5, 60)] {
                 window.rootViewController = UIHostingController(
@@ -1129,17 +1128,13 @@ struct LocalizationTests {
                     .environment(\.dynamicTypeSize, dt)
                 )
                 #expect(await waitFor {
-                    findA11y(identifier: "terminal.compose.hint", in: window) != nil
-                        && findA11y(identifier: "terminal.compose.cancel", in: window) != nil
+                    findA11y(identifier: "terminal.compose.cancel", in: window) != nil
                         && findA11y(identifier: "terminal.compose.send", in: window) != nil
                 })
-                let hintElement = try #require(findA11y(identifier: "terminal.compose.hint", in: window))
-                let hintFrame = frame(of: hintElement)
+                #expect(findA11y(identifier: "terminal.compose.hint", in: window) == nil)
                 let cancelFrame = frame(of: try #require(findA11y(identifier: "terminal.compose.cancel", in: window)))
                 let composeSendFrame = frame(of: try #require(findA11y(identifier: "terminal.compose.send", in: window)))
-                #expect(hintElement.accessibilityLabel == "整段粘贴后发送回车")
-                #expect(hintFrame.minX >= 0 && hintFrame.maxX <= 375.5 && hintFrame.width >= 180)
-                #expect(hintFrame.maxY <= cancelFrame.minY + 1, "Compose hint must stack above Cancel/Send at \(dt)")
+                #expect(abs(cancelFrame.midY - composeSendFrame.midY) <= 1)
                 #expect(cancelFrame.maxX < composeSendFrame.minX && composeSendFrame.maxX <= 375.5)
                 #expect(composeSendFrame.height >= minSendHeight, "Send capsule must grow to wrap its scaled glyphs at \(dt), got \(composeSendFrame.height)")
             }

@@ -577,22 +577,6 @@
         }
       }
     },
-    "Pastes, then Return" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pastes, then Return"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "整段粘贴后发送回车"
-          }
-        }
-      }
-    },
     "Photo" : {
       "localizations" : {
         "en" : {
@@ -10898,22 +10882,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "粘贴来自「配对设备」或 runner remote pair 的一次性配对链接。输入期间链接内容会保持隐藏。"
-          }
-        }
-      }
-    },
-    "Pastes as one block, then Return" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pastes as one block, then Return"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "整段粘贴后发送回车"
           }
         }
       }

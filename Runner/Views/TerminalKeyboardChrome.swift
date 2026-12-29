@@ -200,7 +200,6 @@ private final class RepeatingTerminalButton: UIButton {
 }
 
 struct TerminalComposePanel: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Binding var draft: String
     let prose: Bool
     let handle: TerminalComposeHandle
@@ -248,18 +247,9 @@ struct TerminalComposePanel: View {
         .accessibilityLabel("Send compose draft")
         .accessibilityIdentifier("terminal.compose.send")
 
-        let hint = Text("Pastes, then Return")
-            .font(.caption)
-            .foregroundStyle(Palette.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityIdentifier("terminal.compose.hint")
-
         VStack(alignment: .leading, spacing: 8) {
             TerminalComposeEditor(text: $draft, prose: prose, handle: handle, autoFocus: autoFocus, onPhotos: onPhotos, selection: selection, onSelection: onSelection, onFocusChange: onFocusChange, onMarkedTextChange: { hasMarkedText = $0 }).padding(.horizontal, 4).frame(height: 62)
                 .background(Palette.raised, in: RoundedRectangle(cornerRadius: 12))
-            if dynamicTypeSize.isAccessibilitySize {
-                hint.frame(maxWidth: .infinity, alignment: .leading)
-            }
             HStack(spacing: 12) {
                 if let sources {
                     Menu { PhotoSourceButtons(sources: sources, limit: PreparedPhoto.maxCount) } label: {
@@ -268,7 +258,6 @@ struct TerminalComposePanel: View {
                     }.accessibilityLabel("Add photos").disabled(!photosEnabled).opacity(photosEnabled ? 1 : 0.45)
                 }
                 cancelButton
-                if !dynamicTypeSize.isAccessibilitySize { hint.lineLimit(2).minimumScaleFactor(0.85) }
                 Spacer(minLength: 0)
                 sendButton
             }
