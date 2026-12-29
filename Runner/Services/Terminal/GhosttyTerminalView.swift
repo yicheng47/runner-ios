@@ -1081,7 +1081,6 @@ final class DisplayTerminalView: UITerminalView, UIScrollViewDelegate {
         scrollDriver.scrollsToTop = false
         scrollDriver.isDirectionalLockEnabled = true
         scrollDriver.bounces = false
-        scrollDriver.decelerationRate = .fast
         scrollDriver.accessibilityElementsHidden = true
         addSubview(scrollDriver)
         let pan = scrollDriver.panGestureRecognizer
@@ -1431,24 +1430,38 @@ final class DisplayTerminalView: UITerminalView, UIScrollViewDelegate {
         onScrollCancelled?()
         motion = TerminalScrollMotion()
         lastOffsetY = scrollView.contentOffset.y
-        scrollPoint = touchOrigin ?? scrollView.panGestureRecognizer.location(in: self)
+        let pan = scrollView.panGestureRecognizer
+        let point = pan.location(in: self)
+        scrollPoint = touchOrigin ?? point
         scrolling = true
+        if scrollRoute == .wheel, pan.numberOfTouches == 1, let touchOrigin {
+            // UIKit excludes the distance traveled before the pan was recognized.
+            let initial = point.y - touchOrigin.y - pan.translation(in: self).y
+            advanceScroll(by: initial)
+        }
     }
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard scrolling, programScrolling, !recentering else { return }
-        guard scrollView.panGestureRecognizer.numberOfTouches <= 1, !hasActiveSelectionOrMenu else {
+        let delta = lastOffsetY - scrollView.contentOffset.y
+        lastOffsetY = scrollView.contentOffset.y
+        advanceScroll(by: delta)
+    }
+    private func advanceScroll(by delta: CGFloat) {
+        guard scrollDriver.panGestureRecognizer.numberOfTouches <= 1, !hasActiveSelectionOrMenu else {
             stopScrolling()
             return
         }
-        let delta = lastOffsetY - scrollView.contentOffset.y
-        lastOffsetY = scrollView.contentOffset.y
         let step = motion.move(delta: delta, rowHeight: rowHeight, route: scrollRoute, at: scrollTime())
         if step.reversed { onScrollCancelled?() }
         if step.lines != 0 { onScroll?(step.lines, scrollPoint) }
         if step.finished { finishScrolling() }
     }
+    private func beginWheelCoast() -> Bool {
+        guard scrollRoute == .wheel, rowHeight > 0 else { return false }
+        return motion.coast(at: scrollTime(), viewportRows: max(1, Int(bounds.height / rowHeight)))
+    }
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
-        if scrollRoute != .wheel || !motion.coast(at: scrollTime()) {
+        if !beginWheelCoast() {
             scrolling = false
             targetContentOffset.pointee = scrollView.contentOffset
         }
@@ -1457,7 +1470,7 @@ final class DisplayTerminalView: UITerminalView, UIScrollViewDelegate {
         dragCatchPending = false
         if scrolling && scrollView.panGestureRecognizer.state == .cancelled {
             stopScrolling()
-        } else if !scrolling || !decelerate || scrollRoute != .wheel || !motion.coast(at: scrollTime()) {
+        } else if !scrolling || !decelerate || !beginWheelCoast() {
             finishScrolling()
         }
     }

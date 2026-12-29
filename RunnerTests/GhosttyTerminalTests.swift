@@ -104,6 +104,42 @@ import UIKit
         #expect(driver.contentOffset.y == center)
     }
 
+    @Test func wheelCountsTravelBeforePanRecognitionOnce() {
+        final class Pan: UIPanGestureRecognizer {
+            override var numberOfTouches: Int { 1 }
+            override func location(in view: UIView?) -> CGPoint { CGPoint(x: 80, y: 180) }
+            override func translation(in view: UIView?) -> CGPoint { CGPoint(x: 0, y: 16) }
+        }
+        final class Driver: UIScrollView {
+            let pan = Pan()
+            override var panGestureRecognizer: UIPanGestureRecognizer { pan }
+        }
+        let renderer = DisplayTerminalView(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
+        renderer.rowHeight = 16
+        renderer.setScrollRoute(.wheel)
+        #expect(renderer.scrollDriver.decelerationRate == .normal)
+        let driver = Driver()
+        let origin = CGPoint(x: 80, y: 100)
+        renderer.touchOrigin = origin
+        var reports = [Int]()
+        renderer.onScroll = { lines, point in
+            #expect(point == origin)
+            reports.append(lines)
+        }
+        renderer.scrollViewWillBeginDragging(driver)
+        #expect(reports == [4])
+        driver.contentOffset.y -= 16
+        renderer.scrollViewDidScroll(driver)
+        #expect(reports == [4, 1])
+        renderer.scrollViewDidEndDragging(driver, willDecelerate: false)
+
+        renderer.setScrollRoute(.arrows)
+        renderer.touchOrigin = origin
+        renderer.scrollViewWillBeginDragging(driver)
+        #expect(reports == [4, 1])
+        renderer.scrollViewDidEndDragging(driver, willDecelerate: false)
+    }
+
     @Test func nativeScrollOffsetTailContinuesAfterLiftAndStopsOnTeardown() {
         let view = GhosttyRuntime.state().makePlatformView!() as! DisplayTerminalView
         view.setScrollRoute(.wheel)
@@ -178,13 +214,17 @@ import UIKit
         driver.contentOffset.y -= 32
         #expect(reports == 2)
         time = 0.016
-        var target = CGPoint(x: 0, y: driver.contentOffset.y - 320)
+        var target = CGPoint(x: 0, y: driver.contentOffset.y - 960)
         renderer.scrollViewWillEndDragging(driver, withVelocity: CGPoint(x: 0, y: -2), targetContentOffset: &target)
         driver.contentOffset.y -= 32
         renderer.scrollViewDidEndDragging(driver, willDecelerate: true)
         time = 0.05
         driver.contentOffset.y -= 224
-        #expect(reports == 2 + 12)
+        #expect(reports == 2 + 16)
+        #expect(renderer.isCoasting)
+        time = 0.18
+        driver.contentOffset.y -= 640
+        #expect(reports == 2 + 50)
         #expect(!renderer.isCoasting)
     }
 
@@ -213,16 +253,18 @@ import UIKit
         let reversal = motion.move(delta: -4, rowHeight: 16, route: .wheel, at: 0.1)
         #expect(reversal.reversed && reversal.lines == 0)
         #expect(motion.move(delta: -12, rowHeight: 16, route: .wheel, at: 0.2).lines == -1)
-        let coasting = motion.coast(at: 0.2)
+        let coasting = motion.coast(at: 0.2, viewportRows: 20)
         #expect(coasting)
         #expect(motion.move(delta: -80, rowHeight: 16, route: .wheel, at: 0.22).lines == -5)
         let final = motion.move(delta: -800, rowHeight: 16, route: .wheel, at: 0.24)
-        #expect(final.finished && final.lines == -7)
+        #expect(final.finished && final.lines == -35)
 
         motion = TerminalScrollMotion()
         _ = motion.move(delta: 16, rowHeight: 16, route: .wheel, at: 1)
-        _ = motion.coast(at: 1)
-        let expired = motion.move(delta: 32, rowHeight: 16, route: .wheel, at: 1.2)
+        _ = motion.coast(at: 1, viewportRows: 20)
+        #expect(motion.move(delta: 64, rowHeight: 16, route: .wheel, at: 1.2).lines == 4)
+        #expect(motion.move(delta: 64, rowHeight: 16, route: .wheel, at: 1.52).lines == 2)
+        let expired = motion.move(delta: 32, rowHeight: 16, route: .wheel, at: 1.61)
         #expect(expired.finished && expired.lines == 0)
     }
 
