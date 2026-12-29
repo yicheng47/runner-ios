@@ -7,16 +7,14 @@ struct MissionView: View {
     @Environment(\.locale) private var locale
     let id: MissionID
     @State private var selectedSlot: SlotID?
-    @State private var composer = MissionComposer()
-    @FocusState private var composing: Bool
+    @State private var composing = false
     @State private var renaming = false
     @State private var name = ""
     @State private var confirmingStop = false
     @State private var feedGrid: TerminalGrid?
     @State private var menu: Menu?
     @State private var viewingToken = UUID()
-    @AccessibilityFocusState private var recipientFocus: String?
-    private enum Menu { case views, actions, recipients }
+    private enum Menu { case views, actions }
 
     init(id: MissionID, initialSlot: SlotID? = nil) {
         self.id = id
@@ -34,7 +32,8 @@ struct MissionView: View {
     }
 
     private func missionContent(_ mission: DemoMission, _ host: HostStore) -> some View {
-        VStack(spacing: 0) {
+        let composer = host.feedProjection(for: id.local).composer
+        return VStack(spacing: 0) {
             header(mission, host)
             DemoNotice(offline: !store.canAct(on: id.host), reconnecting: host.isReconnecting, state: host.state).padding(.horizontal, 16).padding(.bottom, 8)
             if let error = host.missionErrors[id.local] {
@@ -81,16 +80,21 @@ struct MissionView: View {
             if let newSession { store.beginViewing(newSession, token: viewingToken) }
         }
         .task { await host.loadFeed(id.local) }
-        .onDisappear { host.endViewing(token: viewingToken); host.unfollow(id.local) }
+        .onDisappear {
+            composer.photos.cancel(interrupted: true)
+            composer.answer = ""
+            host.endViewing(token: viewingToken)
+            host.unfollow(id.local)
+        }
         .onChange(of: host.missionStopped(id.local)) { _, stopped in if stopped { composing = false } }
         .onChange(of: host.archivingMissions.contains(id.local)) { _, archiving in if archiving { composing = false; confirmingStop = false; menu = nil } }
         .onChange(of: store.canAct(on: id.host) && !host.actingOnMission.contains(id.local) && !host.archivingMissions.contains(id.local)) { _, enabled in
             if !enabled { menu = nil }
         }
         .onChange(of: composer.freeQuestion(in: store, mission: id)?.id) { _, _ in composer.answer = "" }
-        .onChange(of: mission.slots.map(\.id)) { _, slots in
-            if let selectedSlot, !slots.contains(selectedSlot) { self.selectedSlot = nil }
-            if let recipient = composer.recipient, !slots.contains(recipient) { composer.recipient = nil }
+        .onChange(of: mission.slots, initial: true) { _, slots in
+            if let selectedSlot, !slots.contains(where: { $0.id == selectedSlot }) { self.selectedSlot = nil }
+            composer.rosterChanged(slots)
         }
     }
 
@@ -164,11 +168,6 @@ struct MissionView: View {
             GlassMenuPresenter(page: viewsPage(mission, host), placement: .top(.top, inset: 50), identifier: "mission.viewList", close: close)
         case .actions:
             GlassMenuPresenter(page: actionsPage(mission, host), placement: .top(.topTrailing, inset: 50), identifier: "mission.menu", close: close)
-        case .recipients:
-            GlassMenuOverlay(alignment: .bottomLeading, top: 16, bottom: 66, width: 240, anchor: .bottomLeading, identifier: "mission.recipientList", close: close) {
-                GlassMenuPresenterRows(page: recipientsPage(mission), focus: $recipientFocus, close: close)
-                    .onAppear { recipientFocus = "mission.recipient." + (composer.recipient.flatMap { target in mission.slots.first { $0.id == target }?.handle } ?? "crew") }
-            }
         }
     }
     static func viewItemTrailing(for row: MissionViewRow, selectedSlot: SlotID?) -> GlassMenuItem.Trailing {
@@ -184,14 +183,6 @@ struct MissionView: View {
                 height: 52, titleWeight: .semibold, titleColor: row.slot.map { Palette.hue($0.handle) }, symbolSize: 16) { select(row.slot?.id) }
         }
         return GlassMenuPage(title: mission.title, titleLabel: AppLocale.string("MISSION"), groups: [Array(items.prefix(1)), Array(items.dropFirst())], width: 300, groupTitles: [1: AppLocale.string("Agents")])
-    }
-    private func recipientsPage(_ mission: DemoMission) -> GlassMenuPage {
-        GlassMenuPage(groups: [
-            [GlassMenuItem(id: "mission.recipient.crew", leading: .symbol("person.2"), title: AppLocale.string("Crew"), trailing: composer.recipient == nil ? .check : .none) { composer.recipient = nil }],
-            mission.slots.map { slot in
-                GlassMenuItem(id: "mission.recipient.\(slot.handle)", leading: .avatar(slot.handle), title: "@\(slot.handle)", trailing: composer.recipient == slot.id ? .check : .none, titleColor: Palette.hue(slot.handle)) { composer.recipient = slot.id }
-            }
-        ])
     }
     static func actionsPage(
         mission: DemoMission,
@@ -284,10 +275,8 @@ struct MissionView: View {
             supportsPost: activeFeatures.contains("post"),
             supportsDismiss: host.features.contains("dismissQuestion"),
             supportsReopen: host.features.contains("reopenQuestion"),
-            composer: composer,
             composing: $composing,
             feedGrid: $feedGrid,
-            onOpenRecipients: { toggle(.recipients) },
             onResumeAll: { perform(.resumeAll, host) }
         )
         .id(mission.id)
@@ -376,10 +365,9 @@ private struct MissionFeedSection: View {
     let supportsPost: Bool
     let supportsDismiss: Bool
     let supportsReopen: Bool
-    let composer: MissionComposer
-    let composing: FocusState<Bool>.Binding
+    private var composer: MissionComposer { projection.composer }
+    let composing: Binding<Bool>
     @Binding var feedGrid: TerminalGrid?
-    let onOpenRecipients: () -> Void
     let onResumeAll: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -389,6 +377,7 @@ private struct MissionFeedSection: View {
     @State private var scrollState: MissionFeedScrollState
     @State private var pendingBarState = MissionPendingBarState()
     @State private var sendScrollToken = 0
+    @State private var gallery: FeedGallery?
     @State private var jumpRequest: MissionFeedJumpRequest?
     @UIScaledMetric(relativeTo: .body) private var messageAvatarSize: CGFloat = 28
     @UIScaledMetric(relativeTo: .body) private var askAvatarSize: CGFloat = 22
@@ -409,10 +398,8 @@ private struct MissionFeedSection: View {
         supportsPost: Bool,
         supportsDismiss: Bool,
         supportsReopen: Bool,
-        composer: MissionComposer,
-        composing: FocusState<Bool>.Binding,
+        composing: Binding<Bool>,
         feedGrid: Binding<TerminalGrid?>,
-        onOpenRecipients: @escaping () -> Void,
         onResumeAll: @escaping () -> Void
     ) {
         self.mission = mission
@@ -428,10 +415,8 @@ private struct MissionFeedSection: View {
         self.supportsPost = supportsPost
         self.supportsDismiss = supportsDismiss
         self.supportsReopen = supportsReopen
-        self.composer = composer
         self.composing = composing
         _feedGrid = feedGrid
-        self.onOpenRecipients = onOpenRecipients
         self.onResumeAll = onResumeAll
         _scrollState = State(initialValue: MissionFeedScrollState(initialSnapshot: MissionFeedSnapshot(events: projection.events)))
     }
@@ -491,8 +476,10 @@ private struct MissionFeedSection: View {
                 choiceMinHeight: choiceMinHeight,
                 askScrollHeight: askScrollHeight,
                 onLoadEarlier: loadEarlier,
-                onJump: triggerJump
+                onJump: triggerJump,
+                onOpenGallery: { gallery = $0 }
             )
+            .sheet(item: $gallery) { FeedPhotoViewer(gallery: $0, mission: mission.id, host: host) }
             .allowsHitTesting(!missionArchiving)
             .accessibilityHidden(missionArchiving)
             .background {
@@ -522,14 +509,13 @@ private struct MissionFeedSection: View {
             }
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: missionArchiving)
 
-            if supportsPost {
+            if supportsPost || !composer.photos.items.isEmpty || composer.freeQuestion(in: store, mission: mission.id) != nil {
                 MissionComposerBar(
                     mission: mission,
                     host: host,
                     store: store,
                     composer: composer,
                     composing: composing,
-                    onOpenRecipients: onOpenRecipients,
                     onConfirmedSend: { echoAlreadyArrived in
                         _ = scrollState.planner.confirmSendSuccess(echoAlreadyArrived: echoAlreadyArrived)
                         sendScrollToken += 1
@@ -625,6 +611,7 @@ private final class MissionFeedCell: UITableViewCell {
     static let messageReuseID = "mission.feed.message"
     static let askReuseID = "mission.feed.ask"
 
+    let visibility = FeedCellVisibility()
     var representedEventID: FeedID?
     var configuredItem: MissionFeedItem?
     var configuredEvent: DemoFeedEvent?
@@ -727,6 +714,7 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
     let askScrollHeight: CGFloat
     let onLoadEarlier: () -> Void
     let onJump: (FeedID) -> Void
+    let onOpenGallery: (FeedGallery) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(missionID: missionID, host: host, store: store, scrollState: scrollState)
@@ -803,6 +791,7 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
             askScrollHeight: askScrollHeight,
             slotHandles: slotHandles
         )
+        context.coordinator.onOpenGallery = onOpenGallery
         context.coordinator.applyUpdate(
             projection: projection,
             eventsVersion: eventsVersion,
@@ -829,6 +818,7 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
         private var eventsByID: [FeedID: DemoFeedEvent] = [:]
         private var loadingOlder = false
         private var onLoadEarlier: () -> Void = {}
+        var onOpenGallery: (FeedGallery) -> Void = { _ in }
         private var onJump: (FeedID) -> Void = { _ in }
         private var appearance = MissionFeedRowAppearance(
             canActOnMission: false,
@@ -1770,7 +1760,8 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
                 } else {
                     let messageRow = MissionFeedMessageRow(
                         event: event,
-                        document: event.kind == "ANSWER" ? nil : markdown(event.text),
+                        mission: missionID, host: host, visibility: cell.visibility, openGallery: onOpenGallery,
+                        document: event.kind == "ANSWER" || event.text.isEmpty ? nil : markdown(event.text),
                         recipientHandle: event.recipient.flatMap { appearance.slotHandles[$0] },
                         avatarSize: appearance.messageAvatarSize
                     )
@@ -1835,6 +1826,7 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
 
         func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
             if let feedCell = cell as? MissionFeedCell {
+                feedCell.visibility.visible = true
                 if indexPath.row < items.count {
                     let item = items[indexPath.row]
                     if isCellConfigurationStale(feedCell, for: item) {
@@ -1849,6 +1841,7 @@ private struct MissionFeedTableViewRepresentable: UIViewRepresentable {
         }
 
         func tableView(_ tableView: UITableView, didEndDisplaying cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+            (cell as? MissionFeedCell)?.visibility.visible = false
             if let feedCell = cell as? MissionFeedCell,
                let id = feedCell.representedEventID,
                feedCell.configuredAppearance == appearance,
@@ -2340,8 +2333,12 @@ private struct MissionFeedSignalRow: View, Equatable {
     }
 }
 
-private struct MissionFeedMessageRow: View, Equatable {
+private struct MissionFeedMessageRow: View {
     let event: DemoFeedEvent
+    let mission: MissionID
+    let host: HostStore
+    let visibility: FeedCellVisibility
+    let openGallery: (FeedGallery) -> Void
     let document: MissionMarkdown?
     let recipientHandle: String?
     let avatarSize: CGFloat
@@ -2353,12 +2350,16 @@ private struct MissionFeedMessageRow: View, Equatable {
                 header
                 if let document {
                     MissionMarkdownView(document: document).id(event.id)
-                } else {
+                } else if !event.text.isEmpty {
                     Text(verbatim: event.text)
                         .uiFont(.body)
                         .foregroundStyle(Palette.text)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if event.attachmentCount > 0 || !event.attachments.isEmpty {
+                    FeedPhotos(event: event, mission: mission, host: host, visibility: visibility, open: openGallery)
+                        .id(event.id)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -2757,156 +2758,6 @@ private struct MissionFeedAskRow: View, Equatable {
                 .accessibilityAddTraits(chosen ? .isSelected : [])
             }
         }
-    }
-}
-
-private struct MissionComposerBar: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    let mission: DemoMission
-    let host: HostStore
-    let store: Hosts
-    @Bindable var composer: MissionComposer
-    let composing: FocusState<Bool>.Binding
-    let onOpenRecipients: () -> Void
-    let onConfirmedSend: (Bool) -> Void
-
-    @UIScaledMetric(relativeTo: .body) private var composerMinHeight: CGFloat = 50
-    @UIScaledMetric(relativeTo: .body) private var recipientPillMinHeight: CGFloat = 36
-    @UIScaledMetric(relativeTo: .body) private var sendButtonSize: CGFloat = 38
-
-    var body: some View {
-        let id = mission.id
-        let question = composer.freeQuestion(in: store, mission: id)
-        let recipient = mission.slots.first { $0.id == composer.recipient }
-        let answerer = mission.slots.first { $0.id == question?.slotID }
-        let answerLabel = answerer.map { AppLocale.string("Answer @\($0.handle)") } ?? AppLocale.string("Answer")
-        let canAct = store.canAct(on: id.host)
-        let stopped = host.missionStopped(id.local)
-        let archiving = host.archivingMissions.contains(id.local)
-        let tint = question != nil ? Palette.warning : Palette.accent
-        let text = Binding(
-            get: { question == nil ? composer.message : composer.answer },
-            set: { if question == nil { composer.message = $0 } else { composer.answer = $0 } }
-        )
-        let isEmpty = text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let stacked = dynamicTypeSize.isAccessibilitySize
-        let resolvedSendSize: CGFloat = stacked ? 44 : sendButtonSize
-        let resolvedRecipientHeight: CGFloat = stacked ? 44 : recipientPillMinHeight
-        let placeholder = archiving ? AppLocale.string("Archiving mission…")
-            : stopped ? AppLocale.string("Resume to message the crew")
-            : question != nil ? AppLocale.string("Your answer")
-            : recipient.map { AppLocale.string("Message @\($0.handle)") } ?? AppLocale.string("Message the crew")
-
-        let recipientButton = Button(action: onOpenRecipients) {
-            HStack(spacing: 4) {
-                Text(question != nil ? answerLabel : recipient.map { "@" + $0.handle } ?? AppLocale.string("Crew"))
-                    .uiFont(.sender, weight: .semibold)
-                    .lineLimit(1)
-                if question == nil {
-                    Image(systemName: "chevron.down")
-                        .uiScaledFont(9, weight: .semibold, relativeTo: .caption)
-                }
-            }
-            .foregroundStyle(question != nil ? Palette.warning : recipient == nil ? Palette.text : Palette.accent)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .frame(minHeight: resolvedRecipientHeight)
-            .background(question != nil ? Palette.warnTint : recipient == nil ? Palette.raised : Palette.accentTint, in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(!canAct || question != nil || host.posting.contains(id.local) || host.actingOnMission.contains(id.local) || archiving)
-        .accessibilityLabel(question != nil ? answerLabel : AppLocale.string("Select message recipient"))
-        .accessibilityIdentifier("mission.recipient")
-
-        let inputField = TextField(
-            stacked ? "" : placeholder,
-            text: text,
-            axis: .vertical
-        )
-        .uiFont(.body)
-        .lineLimit(1...4)
-        .focused(composing)
-        .disabled((!canAct && !composing.wrappedValue) || archiving)
-        .accessibilityLabel(question == nil ? AppLocale.string("Crew message") : AppLocale.string("Your answer"))
-        .accessibilityIdentifier("mission.message")
-
-        let sendButton = Button {
-            let previousLastID = host.feedProjection(for: id.local).events.last?.id
-            Task {
-                let sent = await composer.submit(in: store, mission: id)
-                guard sent else { return }
-                composing.wrappedValue = false
-                let echoAlreadyArrived = MissionFeedScrollPlanner.hasHumanEcho(
-                    in: host.feedProjection(for: id.local).events,
-                    after: previousLastID
-                )
-                onConfirmedSend(echoAlreadyArrived)
-            }
-        } label: {
-            Group {
-                if stacked {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 20, weight: .semibold))
-                } else {
-                    Image(systemName: "arrow.up")
-                        .uiScaledFont(18, weight: .semibold)
-                }
-            }
-            .foregroundStyle(isEmpty ? Palette.muted : Palette.accentInk)
-            .frame(width: resolvedSendSize, height: resolvedSendSize)
-            .background(isEmpty ? Palette.raised : tint, in: Circle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!composer.canSend(in: store, mission: id))
-        .accessibilityLabel(question == nil ? AppLocale.string("Post message") : AppLocale.string("Send answer"))
-        .accessibilityIdentifier("mission.send")
-
-        Group {
-            if stacked {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        recipientButton
-                            .layoutPriority(1)
-                        Spacer(minLength: 8)
-                        sendButton
-                            .layoutPriority(2)
-                    }
-                    ZStack(alignment: .topLeading) {
-                        if text.wrappedValue.isEmpty {
-                            Text(placeholder)
-                                .font(.caption2)
-                                .foregroundStyle(Palette.muted)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
-                        inputField
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        if canAct && !archiving { composing.wrappedValue = true }
-                    }
-                    .padding(.horizontal, 6)
-                }
-                .uiTextCappedAtLarge()
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
-                .glass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            } else {
-                HStack(spacing: 8) {
-                    recipientButton
-                    inputField
-                    sendButton
-                }
-                .padding(6)
-                .frame(minHeight: composerMinHeight)
-                .glass(in: Capsule())
-            }
-        }
-        .disabled(stopped || archiving)
-        .opacity(stopped || archiving ? 0.45 : 1)
     }
 }
 

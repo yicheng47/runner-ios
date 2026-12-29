@@ -19,7 +19,6 @@ struct SettingsRedesignTests {
         #expect(decodedFontOnly.lineHeight == 1.0)
         #expect(decodedFontOnly.cursorStyle == .block)
         #expect(!decodedFontOnly.blinkingCursor)
-        #expect(decodedFontOnly.typing == .live)
         #expect(!decodedFontOnly.keyboardOnOpen)
         #expect(decodedFontOnly.keepAwake)
         #expect(decodedFontOnly.agentKeys == [.escape, .controlC, .control, .tab, .paste, .returnKey])
@@ -38,7 +37,6 @@ struct SettingsRedesignTests {
             lineHeight: 1.4,
             cursorStyle: .bar,
             blinkingCursor: true,
-            typing: .draft,
             keyboardOnOpen: true,
             keepAwake: false,
             agentKeys: [.escape, .tab, .paste],
@@ -361,7 +359,7 @@ struct SettingsRedesignTests {
             keysEnabled: true,
             navigation: .constant(navigation),
             modifiers: .constant(modifiers),
-            onPencil: {},
+            onDraft: {},
             onLive: {},
             onToggleKeyboard: {},
             onKey: { _ in },
@@ -372,144 +370,22 @@ struct SettingsRedesignTests {
         #expect(input.drafting)
     }
 
-    @Test func typingDefaultAndKeyboardOnOpenGovernInitialSessionState() {
-        var draftClosed = TerminalInputState()
-        draftClosed.gateChanged(
-            from: .init(stopped: false, ready: false),
-            to: .init(stopped: false, ready: true),
-            carried: nil,
-            typingDefault: .draft,
-            keyboardOnOpen: false
-        )
-        #expect(draftClosed.drafting)
-        #expect(!draftClosed.draftFocused)
-        #expect(!draftClosed.keyboardVisible)
-        #expect(!draftClosed.typing)
-        #expect(!draftClosed.opensKeyboard(carried: nil, defaultOpen: false))
-
-        // Switching to a second split pane with carried = false keeps Draft open and keyboard down.
-        var secondDraftPane = TerminalInputState()
-        secondDraftPane.gateChanged(
-            from: .init(stopped: false, ready: false),
-            to: .init(stopped: false, ready: true),
-            carried: draftClosed.typing,
-            typingDefault: .draft,
-            keyboardOnOpen: false
-        )
-        #expect(secondDraftPane.drafting)
-        #expect(!secondDraftPane.draftFocused)
-        #expect(!secondDraftPane.keyboardVisible)
-        #expect(!secondDraftPane.typing)
-
-        // Focusing and resigning the compose editor updates typing cleanly without leaving Draft mode.
-        secondDraftPane.draftFocusChanged(true)
-        #expect(secondDraftPane.draftFocused)
-        #expect(secondDraftPane.typing)
-        secondDraftPane.draftFocusChanged(false)
-        #expect(!secondDraftPane.draftFocused)
-        #expect(!secondDraftPane.typing)
-
-        var draftWithKeyboard = TerminalInputState()
-        draftWithKeyboard.gateChanged(
-            from: .init(stopped: false, ready: false),
-            to: .init(stopped: false, ready: true),
-            carried: nil,
-            typingDefault: .draft,
-            keyboardOnOpen: true
-        )
-        #expect(draftWithKeyboard.drafting)
-        #expect(draftWithKeyboard.draftFocused)
-        #expect(draftWithKeyboard.typing)
-        #expect(draftWithKeyboard.opensKeyboard(carried: nil, defaultOpen: true))
-
-        // Stopped -> resumed ignores stale carried keyboard state across Draft and Live defaults.
-        var resumedDraftClosed = TerminalInputState()
-        resumedDraftClosed.gateChanged(
-            from: .init(stopped: false, ready: false),
-            to: .init(stopped: true, ready: false),
-            carried: true,
-            typingDefault: .draft,
-            keyboardOnOpen: false
-        )
-        resumedDraftClosed.gateChanged(
-            from: .init(stopped: true, ready: false),
-            to: .init(stopped: false, ready: false),
-            carried: true,
-            typingDefault: .draft,
-            keyboardOnOpen: false
-        )
-        #expect(!resumedDraftClosed.opensKeyboard(carried: true, defaultOpen: false))
-        resumedDraftClosed.gateChanged(
-            from: .init(stopped: false, ready: false),
-            to: .init(stopped: false, ready: true),
-            carried: true,
-            typingDefault: .draft,
-            keyboardOnOpen: false
-        )
-        #expect(resumedDraftClosed.drafting)
-        #expect(!resumedDraftClosed.draftFocused)
-        #expect(!resumedDraftClosed.typing)
-
-        var resumedDraftOpen = TerminalInputState()
-        resumedDraftOpen.gateChanged(
-            from: .init(stopped: true, ready: false),
-            to: .init(stopped: false, ready: true),
-            carried: false,
-            typingDefault: .draft,
-            keyboardOnOpen: true
-        )
-        #expect(resumedDraftOpen.drafting)
-        #expect(resumedDraftOpen.draftFocused)
-        #expect(resumedDraftOpen.typing)
-
-        var liveWithKeyboard = TerminalInputState()
-        liveWithKeyboard.gateChanged(
-            from: .init(stopped: false, ready: false),
-            to: .init(stopped: false, ready: true),
-            carried: nil,
-            typingDefault: .live,
-            keyboardOnOpen: true
-        )
-        #expect(!liveWithKeyboard.drafting)
-        #expect(liveWithKeyboard.keyboardVisible)
-
-        // Switching away and back does not override user closing the keyboard while still open.
-        liveWithKeyboard.toggleKeyboard()
-        #expect(!liveWithKeyboard.keyboardVisible)
-        liveWithKeyboard.sessionCanInput(carried: nil, typingDefault: .live, keyboardOnOpen: true)
-        #expect(!liveWithKeyboard.keyboardVisible)
-
-        // Entering Draft from an open live keyboard then losing compose focus clears typing;
-        // explicit return to Live (Cancel/Live) brings back Live with keyboardVisible.
-        var liveToDraft = TerminalInputState()
-        liveToDraft.sessionCanInput(carried: nil, typingDefault: .live, keyboardOnOpen: true)
-        #expect(liveToDraft.keyboardVisible && liveToDraft.typing)
-        liveToDraft.openDraft()
-        #expect(liveToDraft.drafting && liveToDraft.draftFocused && !liveToDraft.keyboardVisible && liveToDraft.typing)
-        liveToDraft.focusChanged(false)
-        #expect(liveToDraft.drafting && liveToDraft.typing)
-        liveToDraft.draftFocusChanged(false)
-        #expect(liveToDraft.drafting && !liveToDraft.draftFocused && !liveToDraft.typing)
-        liveToDraft.typeLive()
-        #expect(!liveToDraft.drafting && liveToDraft.keyboardVisible && liveToDraft.typing)
-        liveToDraft.openDraft()
-        liveToDraft.draftSent(typingDefault: .live)
-        #expect(!liveToDraft.drafting && !liveToDraft.draftFocused && !liveToDraft.keyboardVisible && !liveToDraft.typing)
-        liveToDraft.openDraft()
-        liveToDraft.draftSent(typingDefault: .draft)
-        #expect(liveToDraft.drafting && !liveToDraft.draftFocused && !liveToDraft.keyboardVisible && !liveToDraft.typing)
-
-        // Split pane with carried keyboard state preserves carried typing mode over Draft default.
-        var carriedSplit = TerminalInputState()
-        carriedSplit.gateChanged(
-            from: .init(stopped: false, ready: false),
-            to: .init(stopped: false, ready: true),
-            carried: true,
-            typingDefault: .draft,
-            keyboardOnOpen: false
-        )
-        #expect(!carriedSplit.drafting)
-        #expect(carriedSplit.keyboardVisible)
+    @Test(arguments: [true, false]) func upgradeAlwaysStartsLive(keyboard: Bool) throws {
+        let saved = Data(#"{"typing":"Draft","keyboardOnOpen":\#(keyboard)}"#.utf8)
+        let preferences = try JSONDecoder().decode(TerminalPreferences.self, from: saved)
+        var input = TerminalInputState()
+        input.gateChanged(from: .init(stopped: false, ready: false), to: .init(stopped: false, ready: true),
+                          carried: nil, keyboardOnOpen: preferences.keyboardOnOpen)
+        #expect(!input.drafting && input.keyboardVisible == keyboard)
+        input.openDraft()
+        #expect(input.drafting && input.draftFocused)
+        input.draftSent()
+        input.sessionCanInput(carried: nil, keyboardOnOpen: preferences.keyboardOnOpen)
+        #expect(!input.drafting && !input.keyboardVisible)
+        input.sessionStopped()
+        input.chatResumed()
+        input.sessionCanInput(carried: !keyboard, keyboardOnOpen: preferences.keyboardOnOpen)
+        #expect(!input.drafting && input.keyboardVisible == keyboard)
     }
 
     @Test func keepAwakeTracksSessionsBackgroundingAndPreferenceToggleOnHosts() {

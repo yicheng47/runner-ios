@@ -103,11 +103,11 @@ import UIKit
         #expect(hosts.openQuestion(for: id)?.id.local == "first")
         await connection.update { $0.missions[0].asks.removeFirst() }
         #expect(composer.freeQuestion(in: hosts, mission: id)?.id.local == "next")
-        composer.recipient = .init(host: mac, local: "562-lead"); composer.message = "Saved draft"; composer.answer = "Typed answer"
+        composer.address(hosts.mission(id)?.slots.first { $0.handle == "lead" }); composer.message = "Saved draft"; composer.answer = "Typed answer"
         await composer.send(in: hosts, mission: id)
         guard case .answer(let answer) = await connection.messages.last else { Issue.record("Expected answer request"); return }
         #expect(answer.question == "next" && answer.text == "Typed answer")
-        #expect(composer.answer.isEmpty && composer.message == "Saved draft" && composer.recipient?.local == "562-lead")
+        #expect(composer.answer.isEmpty && composer.message == "Saved draft" && composer.recipient?.id.local == "562-lead")
         await connection.update { $0.missions[0].asks.removeFirst() }
         #expect(composer.freeQuestion(in: hosts, mission: id)?.id.local == "later")
         await connection.update { $0.missions[0].asks = [] }
@@ -117,10 +117,10 @@ import UIKit
         let account = try await started(asks: [], scripted: true), hosts = account.hosts, connection = account.connection(mac)
         defer { account.finish() }
         let composer = MissionComposer()
-        composer.recipient = .init(host: mac, local: "562-reviewer"); composer.message = "Review this"
+        composer.address(hosts.mission(id)?.slots.first { $0.handle == "reviewer" }); composer.message = "Review this"
         await connection.setFailure(.init(code: "failed", message: "Try again"))
         await composer.send(in: hosts, mission: id)
-        #expect(composer.recipient?.local == "562-reviewer" && composer.message == "Review this")
+        #expect(composer.recipient?.id.local == "562-reviewer" && composer.message == "Review this")
         await connection.setFailure(nil)
         await composer.send(in: hosts, mission: id)
         guard case .post(let post) = await connection.messages.last else { Issue.record("Expected post request"); return }
@@ -141,16 +141,16 @@ import UIKit
         #expect(await composer.submit(in: hosts, mission: id) == false)
 
         // Rejected or offline crew posts return false and preserve draft + recipient.
-        composer.recipient = .init(host: mac, local: "562-coder")
+        composer.address(hosts.mission(id)?.slots.first { $0.handle == "coder" })
         composer.message = "Check build"
         await connection.setFailure(.init(code: "failed", message: "Rejected"))
         #expect(await composer.submit(in: hosts, mission: id) == false)
-        #expect(composer.message == "Check build" && composer.recipient?.local == "562-coder")
+        #expect(composer.message == "Check build" && composer.recipient?.id.local == "562-coder")
 
         await connection.setFailure(nil)
         await connection.state(.reconnecting)
         #expect(await composer.submit(in: hosts, mission: id) == false)
-        #expect(composer.message == "Check build" && composer.recipient?.local == "562-coder")
+        #expect(composer.message == "Check build" && composer.recipient?.id.local == "562-coder")
 
         // Confirmed addressed post and broadcast post both return true and reset state.
         await connection.state(.connected)
@@ -164,7 +164,7 @@ import UIKit
 
         // Free-text ask answers: empty, failed, and offline return false keeping draft; confirmed returns true.
         await connection.update { $0.missions[0].asks = [ask] }
-        composer.recipient = .init(host: mac, local: "562-reviewer")
+        composer.address(hosts.mission(id)?.slots.first { $0.handle == "reviewer" })
         composer.message = "Keep unsent crew draft"
         composer.answer = "   "
         #expect(await composer.submit(in: hosts, mission: id) == false)
@@ -172,7 +172,7 @@ import UIKit
         composer.answer = "Ship it"
         await connection.setFailure(.init(code: "failed", message: "Answer rejected"))
         #expect(await composer.submit(in: hosts, mission: id) == false)
-        #expect(composer.answer == "Ship it" && composer.message == "Keep unsent crew draft" && composer.recipient?.local == "562-reviewer")
+        #expect(composer.answer == "Ship it" && composer.message == "Keep unsent crew draft" && composer.recipient?.id.local == "562-reviewer")
 
         await connection.setFailure(nil)
         await connection.state(.reconnecting)
@@ -182,7 +182,7 @@ import UIKit
         await connection.state(.connected)
         await connection.push(.welcome(.init(version: 1, name: "Mac", runnerVersion: "0.18.0", platform: "macos", features: MockConnection.features)))
         #expect(await composer.submit(in: hosts, mission: id) == true)
-        #expect(composer.answer.isEmpty && composer.message == "Keep unsent crew draft" && composer.recipient?.local == "562-reviewer")
+        #expect(composer.answer.isEmpty && composer.message == "Keep unsent crew draft" && composer.recipient?.id.local == "562-reviewer")
         guard case .answer(let answer) = await connection.messages.last else { Issue.record("Expected answer request"); return }
         #expect(answer.question == "free-79" && answer.text == "Ship it")
     }
@@ -318,6 +318,9 @@ import UIKit
         #expect(field.isFirstResponder)
         #expect(field.text == "Keep focus across disconnect")
 
+        field.setMarkedText("中文", selectedRange: NSRange(location: 2, length: 0))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(field.markedTextRange != nil)
         let sendAfterReconnect = try #require(findAccessibilityElement(label: "Post message", in: window))
         let recipientAfterReconnect = try #require(findAccessibilityElement(label: "Select message recipient", in: window))
         #expect(!sendAfterReconnect.accessibilityTraits.contains(.notEnabled))
@@ -328,7 +331,13 @@ import UIKit
             window.layoutIfNeeded()
         }
         #expect(!field.isFirstResponder, "Confirmed send must dismiss composer focus")
-        #expect(field.text.isEmpty)
+        #expect(field.text.isEmpty && field.markedTextRange == nil)
+        let composer = try #require(store.computer(mac)?.feedProjection(for: mid.local).composer)
+        #expect(composer.message.isEmpty)
+        #expect(await connection.messages.contains { message in
+            if case .post(let post) = message { return post.text.hasSuffix("中文") }
+            return false
+        })
 
         // Stopping the mission disables the composer and dismisses focus even if focused.
         #expect(field.becomeFirstResponder())
@@ -339,7 +348,7 @@ import UIKit
         window.layoutIfNeeded()
         #expect(!field.isFirstResponder)
         #expect(window.hitTest(fieldHitPoint(), with: nil)?.isDescendant(of: field) != true)
-        #expect(try #require(findAccessibilityElement(label: "Post message", in: window)).accessibilityTraits.contains(.notEnabled))
+        #expect(findAccessibilityElement(label: "Post message", in: window) == nil)
         #expect(try #require(findAccessibilityElement(label: "Select message recipient", in: window)).accessibilityTraits.contains(.notEnabled))
     }
     @Test func composerAndResumeRespectConnectionActionsAndInflightRequests() async throws {
@@ -410,7 +419,7 @@ import UIKit
         let account = try await started(asks: asks, scripted: true), hosts = account.hosts, connection = account.connection(mac)
         defer { account.finish() }
         let composer = MissionComposer(); composer.answer = "A\nB"; composer.message = "Saved message"
-        composer.recipient = .init(host: mac, local: "562-reviewer")
+        composer.address(hosts.mission(id)?.slots.first { $0.handle == "reviewer" })
         for state in [ConnectionState.reconnecting, .disconnected] {
             await connection.state(state)
             #expect(composer.freeQuestion(in: hosts, mission: id)?.id.local == "free")
@@ -418,7 +427,7 @@ import UIKit
             await composer.send(in: hosts, mission: id)
             #expect(!(await hosts.answer(.init(host: mac, local: "choice"), choice: "B")))
             #expect(!(await hosts.post(to: id, text: "Blocked", recipient: nil)))
-            #expect(composer.answer == "A\nB" && composer.message == "Saved message" && composer.recipient?.local == "562-reviewer")
+            #expect(composer.answer == "A\nB" && composer.message == "Saved message" && composer.recipient?.id.local == "562-reviewer")
         }
         #expect(await connection.messages.allSatisfy { if case .answer = $0 { return false }; if case .post = $0 { return false }; return true })
         await connection.state(.connected)
@@ -429,7 +438,7 @@ import UIKit
         await composer.send(in: hosts, mission: id)
         let answers = await connection.messages.compactMap { message -> Companion.AnswerRequest? in if case .answer(let value) = message { value } else { nil } }
         #expect(answers.count == 1 && answers.first?.question == "free" && answers.first?.text == "A\nB")
-        #expect(composer.answer.isEmpty && composer.message == "Saved message" && composer.recipient?.local == "562-reviewer")
+        #expect(composer.answer.isEmpty && composer.message == "Saved message" && composer.recipient?.id.local == "562-reviewer")
         await connection.push(.welcome(.init(version: 1, name: "Mac", runnerVersion: "0.18.0", platform: "macos", features: ["post"])))
         #expect(composer.freeQuestion(in: hosts, mission: id) == nil)
     }
@@ -4254,5 +4263,235 @@ import UIKit
         window.layoutIfNeeded()
         #expect(findA11y(identifier: "mission.ask") != nil)
         #expect(findA11y(identifier: "mission.ask.dismiss") != nil)
+    }
+}
+
+extension MissionScreenTests {
+    private func photoComposer(count: Int = 1, in composer: MissionComposer = MissionComposer()) async throws -> MissionComposer {
+        let data = try PhotoTests.data()
+        composer.photos.add((1...count).map { i in PhotoInput(name: "screen-\(i)") { data } })
+        for _ in 0..<200 where composer.photos.preparing { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(composer.photos.ready)
+        return composer
+    }
+
+    @Test func mentionGuardAndRecipientLossNeverBroadcast() async throws {
+        let account = try await started(asks: [], features: MockConnection.features + ["upload", "postAttachments"], scripted: true)
+        defer { account.finish() }
+        let hosts = account.hosts, connection = account.connection(mac)
+        let slots = try #require(hosts.mission(id)?.slots)
+        let coder = try #require(slots.first { $0.handle == "coder" })
+        let composer = try await photoComposer()
+        for address in ["@", "  @cod", "\n @unknown hi", " @coder, @lead: hi"] {
+            composer.message = address
+            #expect(!composer.canSend(in: hosts, mission: id))
+            #expect(await !composer.submit(in: hosts, mission: id))
+        }
+        composer.address(coder)
+        #expect(composer.message == "@lead: hi")
+        #expect(composer.canSend(in: hosts, mission: id))
+        composer.address(nil)
+        #expect(!composer.canSend(in: hosts, mission: id))
+        composer.address(coder)
+        #expect(composer.message == "hi")
+        composer.rosterChanged(slots.filter { $0.id != coder.id })
+        composer.rosterChanged(slots)
+        #expect(composer.unavailable && composer.recipient?.handle == "coder")
+        #expect(await !composer.submit(in: hosts, mission: id))
+        #expect(await !connection.messages.contains { $0.requestName == "uploadStart" })
+        composer.address(nil)
+        composer.message = "Ask @lead"
+        #expect(composer.canSend(in: hosts, mission: id))
+        composer.address(coder)
+        #expect(composer.message == "Ask @lead" && composer.photos.ready)
+        composer.photos.remove(composer.photos.items[0].id)
+        composer.message = " "
+        #expect(!composer.canSend(in: hosts, mission: id))
+    }
+
+    @Test(arguments: [true, false]) func singlePhotoPostAndEcho(eventFirst: Bool) async throws {
+        let account = try await started(asks: [], features: MockConnection.features + ["upload", "postAttachments"], scripted: true,
+                                        feeds: ["562": .init(entries: [], before: nil)])
+        defer { account.finish() }
+        let hosts = account.hosts, connection = account.connection(mac), host = try #require(hosts.computer(mac))
+        await host.loadFeed("562")
+        let composer = try await photoComposer(count: 2)
+        if eventFirst {
+            composer.message = "  @coder: Check @lead  "
+            composer.address(hosts.mission(id)?.slots.first { $0.handle == "coder" })
+        }
+        let caption = eventFirst ? "Check @lead" : ""
+        let event = try entry("posted", kind: "message", text: caption, from: "human")
+        let push = Companion.HostMessage.feedAppended(.init(mission: "562", entries: [event]))
+        await connection.hold("post")
+        let task = Task { await composer.submit(in: hosts, mission: id) }
+        for _ in 0..<200 where await connection.held == nil { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(composer.photos.confirming && !composer.canSend(in: hosts, mission: id))
+        if eventFirst { await connection.push(push) }
+        await connection.release()
+        #expect(await task.value)
+        await connection.push(push)
+        #expect(host.feedProjection(for: "562").events.filter { $0.id.local == "posted" }.count == 1)
+        #expect(!composer.hasContent && composer.recipient == nil)
+        let messages = await connection.messages
+        let starts = messages.compactMap { if case .uploadStart(let start) = $0 { return start }; return nil as Companion.UploadStartRequest? }
+        #expect(starts.count == 2 && starts.allSatisfy { $0.terminalSession == nil })
+        let posts = messages.compactMap { if case .post(let post) = $0 { return post }; return nil as Companion.PostRequest? }
+        #expect(posts.count == 1)
+        #expect(posts.first?.text == caption && posts.first?.to == (eventFirst ? ["coder"] : []))
+        #expect(posts.first?.uploads == starts.map { "photo-\($0.id)" })
+    }
+
+    @Test func unsupportedImageNoticeClearsWhenReturningToPlainText() async throws {
+        let account = try await started(asks: [], scripted: true)
+        defer { account.finish() }
+        let composer = MissionComposer()
+        composer.photos.notice = "Unsupported"
+        composer.message = "Update"
+        #expect(composer.photos.notice == nil)
+        composer.photos.notice = "Unsupported"
+        composer.address(account.hosts.mission(id)?.slots.first)
+        #expect(composer.photos.notice == nil)
+        composer.photos.notice = "Unsupported"
+        #expect(await composer.submit(in: account.hosts, mission: id))
+        #expect(composer.photos.notice == nil)
+    }
+
+    @Test(arguments: ["uploadStart", "uploadChunk"])
+    func cancellingBeforeReplyImmediatelyUnlocksFeedAndCleansUp(held: String) async throws {
+        let account = try await started(asks: [], features: MockConnection.features + ["upload", "postAttachments"], scripted: true)
+        defer { account.finish() }
+        let hosts = account.hosts, connection = account.connection(mac), host = try #require(hosts.computer(mac))
+        let composer = try await photoComposer(in: host.feedProjection(for: id.local).composer)
+        composer.message = "Retain me"
+        await connection.hold(held)
+        let send = Task { await composer.submit(in: hosts, mission: id) }
+        for _ in 0..<200 where await connection.held == nil { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(host.posting.contains(id.local) && composer.photos.locked)
+        composer.photos.cancel()
+        for _ in 0..<100 where host.posting.contains(id.local) { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(!host.posting.contains(id.local) && composer.canSend(in: hosts, mission: id))
+        #expect(composer.message == "Retain me" && composer.photos.ready)
+        #expect(await connection.held != nil)
+        await connection.release()
+        #expect(await !send.value)
+        for _ in 0..<100 where await !connection.messages.contains(where: { $0.requestName == "uploadCancel" }) {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let messages = await connection.messages
+        #expect(messages.filter { $0.requestName == "uploadCancel" }.count == 1)
+        #expect(!messages.contains { $0.requestName == "post" })
+    }
+
+    @Test func switchingRoutePreservesOnlyTheOriginatingMissionDraft() async throws {
+        let account = try await started(asks: [], features: MockConnection.features + ["upload", "postAttachments"], scripted: true)
+        defer { account.finish() }
+        let hosts = account.hosts, connection = account.connection(mac), host = try #require(hosts.computer(mac))
+        let composer = try await photoComposer(in: host.feedProjection(for: id.local).composer)
+        composer.address(hosts.mission(id)?.slots.first)
+        composer.message = "Keep here"
+        await connection.hold("uploadChunk")
+        let upload = Task { await composer.submit(in: hosts, mission: id) }
+        for _ in 0..<200 where await connection.held == nil { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(composer.photos.progress?.bytes == 0)
+        await connection.event(.routeSwitching)
+        #expect(!composer.photos.locked && composer.photos.failure != nil)
+        #expect(!host.feedProjection(for: "other").composer.hasContent)
+        await connection.release()
+        #expect(await !upload.value)
+        #expect(host.feedProjection(for: id.local).composer === composer)
+        #expect(composer.photos.ready && composer.recipient != nil && composer.message == "Keep here")
+        #expect(await !connection.messages.contains { $0.requestName == "post" })
+    }
+
+    @Test func questionDuringUploadAndRecipientLoss() async throws {
+        let account = try await started(asks: [], features: MockConnection.features + ["upload", "postAttachments"], scripted: true)
+        defer { account.finish() }
+        let hosts = account.hosts, connection = account.connection(mac)
+        let host = try #require(hosts.computer(mac))
+        let composer = try await photoComposer(in: host.feedProjection(for: id.local).composer)
+        composer.address(hosts.mission(id)?.slots.first { $0.handle == "reviewer" })
+        composer.message = "Keep this caption"
+        await connection.hold("uploadChunk")
+        let upload = Task { await composer.submit(in: hosts, mission: id) }
+        for _ in 0..<200 where await connection.held == nil { try await Task.sleep(for: .milliseconds(5)) }
+        await connection.update {
+            $0.missions[0].asks = [.init(question: "new", from: "lead", prompt: "Ready?", choices: nil)]
+        }
+        #expect(composer.freeQuestion(in: hosts, mission: id) == nil)
+        await connection.update { $0.missions[0].members.removeAll { $0.handle == "reviewer" } }
+        #expect(composer.unavailable && !composer.photos.locked)
+        await connection.release()
+        #expect(await !upload.value)
+        #expect(composer.photos.ready && composer.unavailable)
+        #expect(composer.freeQuestion(in: hosts, mission: id)?.id.local == "new")
+        #expect(await !composer.submit(in: hosts, mission: id))
+        composer.answer = "Yes"
+        #expect(await composer.submit(in: hosts, mission: id))
+        #expect(composer.message == "Keep this caption" && composer.recipient?.handle == "reviewer")
+        #expect(await !connection.messages.contains { $0.requestName == "post" })
+    }
+}
+
+extension MissionScreenTests {
+    @Test func mixedAttachmentsAndCountOnlyHistoryKeepEmptyCaptionsAndHostIndices() async throws {
+        let raw = #"{"id":"a","from":"qa","to":[],"ts":"2026-11-10T00:00:00Z","kind":"message","text":"","attachmentCount":4,"attachments":[{"kind":"file","index":0,"name":"notes"},{"kind":"image","index":2,"name":"a.png","width":300,"height":600},{"kind":"future","index":5},{"kind":"image","index":7,"missing":true}]}"#
+        let entry = try JSONDecoder().decode(Companion.FeedEntry.self, from: Data(raw.utf8))
+        let account = try await started(asks: [], scripted: true, feeds: ["562": .init(entries: [entry], before: "a")])
+        defer { account.finish() }
+        let host = try #require(account.hosts.computer(mac)), channel = account.connection(mac)
+        await host.loadFeed("562")
+        let projection = host.feedProjection(for: "562")
+        let first = try #require(projection.events.first)
+        #expect(first.images.map(\.index) == [2, 7] && first.otherCount == 2)
+        #expect(first.attachments[2].kind.rawValue == "future")
+        #expect(first.images.last?.missing == true && first.text.isEmpty)
+        #expect(first.attachmentHeight >= 276)
+        var older = entry
+        older.id = "0"
+        older.ts = "2026-11-09T00:00:00Z"
+        older.attachments = nil
+        await channel.setFeed("562", .init(entries: [older], before: nil))
+        await host.olderFeed("562")
+        #expect(projection.events.first?.otherCount == 4 && projection.events.last == first)
+        var next = entry
+        next.id = "b"
+        next.ts = "2026-11-11T00:00:00Z"
+        next.content = .message("Caption")
+        await channel.push(.feedAppended(.init(mission: "562", entries: [next, next])))
+        #expect(projection.events.count == 3)
+        #expect(projection.events.last?.images.map(\.index) == [2, 7] && projection.events.last?.text == "Caption")
+    }
+}
+
+extension MissionScreenTests {
+    @Test func visiblePhotoOnlyRowFetchesThumbnailWithoutPostingRights() async throws {
+        guard case .feedAppended(let push) = try CompanionFixtures.host("feed_appended_attachments") else {
+            Issue.record("Missing photo fixture")
+            return
+        }
+        var item = try #require(push.entries.first)
+        item.content = .message("")
+        let account = try await started(asks: [], features: ["postAttachments"], scripted: true,
+                                        feeds: ["562": .init(entries: [item], before: nil)])
+        defer { account.finish() }
+        let host = try #require(account.hosts.computer(mac)), connection = account.connection(mac)
+        await host.loadFeed("562")
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 667))
+        window.rootViewController = UIHostingController(rootView: MissionView(id: id).environment(account.hosts))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        for _ in 0..<100 {
+            window.layoutIfNeeded()
+            if await connection.messages.contains(where: { $0.requestName == "attachmentFetch" }) { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let fetches = await connection.messages.compactMap { message -> Companion.AttachmentFetchRequest? in
+            if case .attachmentFetch(let fetch) = message { return fetch }
+            return nil
+        }
+        let first = try #require(fetches.first)
+        #expect(first.eventId == item.id && first.index == 0 && first.mission == "562")
+        #expect(fetches.allSatisfy { $0.variant == .thumbnail })
     }
 }

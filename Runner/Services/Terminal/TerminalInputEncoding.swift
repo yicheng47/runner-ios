@@ -121,7 +121,7 @@ struct TerminalInputModes {
 
 /// The draft's text lives on `TerminalSession`, so it outlasts these states.
 struct TerminalInputState: Equatable {
-    enum End: Equatable { case pencil, live, keyboard }
+    enum End: Equatable { case add, live, keyboard }
     private(set) var drafting = false
     private(set) var draftFocused = false
     private(set) var keyboardVisible = false
@@ -137,7 +137,7 @@ struct TerminalInputState: Equatable {
         Self.opensKeyboard(carried: resumed ? nil : carried, defaultOpen: defaultOpen)
     }
 
-    var leading: End? { drafting ? nil : .pencil }
+    var leading: End? { drafting ? nil : .add }
     var trailing: End { drafting ? .live : .keyboard }
 
     mutating func openDraft() {
@@ -150,8 +150,8 @@ struct TerminalInputState: Equatable {
         draftFocused = false
         keyboardVisible = true
     }
-    mutating func draftSent(typingDefault: TerminalTypingMode) {
-        drafting = typingDefault == .draft
+    mutating func draftSent() {
+        drafting = false
         draftFocused = false
         keyboardVisible = false
     }
@@ -167,30 +167,23 @@ struct TerminalInputState: Equatable {
         from old: Gate,
         to new: Gate,
         carried: Bool?,
-        typingDefault: TerminalTypingMode = .live,
         keyboardOnOpen: Bool = false
     ) {
         if old.stopped != new.stopped {
             if new.stopped { sessionStopped() } else { chatResumed() }
         }
         if new.ready {
-            sessionCanInput(carried: carried, typingDefault: typingDefault, keyboardOnOpen: keyboardOnOpen)
+            sessionCanInput(carried: carried, keyboardOnOpen: keyboardOnOpen)
         }
     }
     mutating func sessionCanInput(
         carried: Bool?,
-        typingDefault: TerminalTypingMode = .live,
         keyboardOnOpen: Bool = false
     ) {
         guard !opened else { return }
         opened = true
-        let effectiveCarried = resumed ? nil : carried
         let shouldOpenKeyboard = opensKeyboard(carried: carried, defaultOpen: keyboardOnOpen)
         resumed = false
-        if !drafting, typingDefault == .draft, effectiveCarried != true {
-            drafting = true
-            draftFocused = shouldOpenKeyboard
-        }
         if !drafting, shouldOpenKeyboard { keyboardVisible = true }
     }
     mutating func sessionStopped() { inputLost(); opened = false }

@@ -1001,7 +1001,10 @@ struct LanRouteTests {
 
         // Forgetting the last computer while signed out clears stale navigation path and returns to first launch.
         hosts.path = [.settings, .settingsPage(.computers), .host(hostID)]
+        let localImages = try #require(hosts.computer(hostID)?.feedImages)
+        let epoch = localImages.epoch
         await hosts.forgetHost(hostID)
+        #expect(localImages.epoch > epoch)
         #expect(!hosts.hasContent)
         #expect(hosts.path.isEmpty)
         #expect(hosts.pairedHosts.isEmpty)

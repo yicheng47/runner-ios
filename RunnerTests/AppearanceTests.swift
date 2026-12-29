@@ -88,7 +88,7 @@ struct AppearanceTests {
         defaults.set(legacy, forKey: "terminalPreferences.v1")
         let migrated = load()
         #expect(migrated.appearance == AppearancePreferences(mode: .dark, darkTheme: .catppuccinMocha))
-        #expect(migrated.preferences == TerminalPreferences(theme: .catppuccinMocha, fontSize: 16, typing: .draft, keepAwake: false))
+        #expect(migrated.preferences == TerminalPreferences(theme: .catppuccinMocha, fontSize: 16, keepAwake: false))
         #expect(Palette.activeTheme == .catppuccinMocha)
         #expect(defaults.data(forKey: "appearancePreferences.v1") != nil)
         #expect(defaults.data(forKey: "terminalPreferences.v1") == legacy)

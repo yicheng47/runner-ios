@@ -287,6 +287,47 @@ import UIKit
         #expect(resumeSession.draft == "preserve my draft")
     }
 
+    @Test(arguments: ["uploadChunk", "terminalPasteUploads"])
+    func hidingSplitPaneInterruptsStagingAndSuppressesLateConfirmation(held: String) async throws {
+        let mac = MockData.mac, overview = MockData.overview(for: mac)
+        let features = MockConnection.features + ["upload", "terminalPasteUploads"]
+        let connection = MockConnection(overview: overview, features: features, scripted: true)
+        let account = try await MockAccount([.init(id: mac, name: "Mac", overview: overview, features: features)]) { _ in connection }.start()
+        defer { account.finish() }
+        let store = account.hosts
+        let session = try #require(store.session(.init(host: mac, local: "shell")))
+        let terminal = try #require(store.terminal(for: session.id))
+        let controller = UIHostingController(rootView: TerminalPane(session: session).environment(store))
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+        await pump(window, rounds: 14)
+        _ = try await attachWithController(terminal, localID: session.id.local, controller: .you)
+        let data = try PhotoTests.data()
+        terminal.photos.add([PhotoInput(name: "first") { data }])
+        await pump(window)
+        await connection.hold(held)
+        let paste = try #require(findA11y(identifier: "terminal.photos.paste", in: window))
+        #expect(paste.accessibilityActivate())
+        for _ in 0..<100 where await connection.held == nil { await pump(window, rounds: 1) }
+        #expect(terminal.photos.locked)
+        controller.rootView = TerminalPane(session: session, isVisible: false).environment(store)
+        await pump(window)
+        #expect(terminal.photos.confirming == (held == "terminalPasteUploads"))
+        #expect(terminal.photos.progress == nil)
+        await connection.release()
+        await pump(window)
+        controller.rootView = TerminalPane(session: session, isVisible: true).environment(store)
+        await pump(window)
+        #expect(findA11y(identifier: "terminal.photos.pasted", in: window) == nil)
+        #expect(terminal.photos.ready == (held == "uploadChunk"))
+        let pastes = await connection.messages.filter { $0.requestName == "terminalPasteUploads" }
+        #expect(pastes.count == (held == "uploadChunk" ? 0 : 1))
+    }
+
     @Test func hostedChatsShellsAndMissionAgentsPlaceCompactRowBelowHeaderAndTransitionOnTakeover() async throws {
         UIView.setAnimationsEnabled(false)
         defer { UIView.setAnimationsEnabled(true) }

@@ -44,6 +44,20 @@ final class TerminalSession {
     private(set) var tracksStartupActivity = false
     /// The draft's text stays until Send or Cancel, through leaving the session, switching panes and reconnecting.
     var draft = ""
+    var draftSelection: NSRange?
+    let photos = PhotoDraft()
+
+    func pastePhotos(generation: UInt64, eligible: @escaping @MainActor () -> Bool) async -> Bool {
+        let session = id, count = photos.items.count
+        return await photos.deliver(on: connection, generation: generation, terminal: id, eligible: { [weak self] in
+            self?.canInput == true && eligible()
+        }) {
+            .terminalPasteUploads(.init(id: $0, session: session, uploads: $1))
+        } validate: {
+            try $0.decode(Companion.TerminalPasteUploadsResult.self).count == count
+        }
+    }
+
     private var seq: UInt64?
     private var snapshotting = false
     private var awaitingResize = false
@@ -484,7 +498,7 @@ final class TerminalSession {
         receipts = []
     }
     func send(_ bytes: [UInt8], allowed: Bool, returnsToLatest: Bool = true) {
-        guard allowed, canInput, !bytes.isEmpty else { return }
+        guard allowed, canInput, !photos.locked, !bytes.isEmpty else { return }
         if returnsToLatest {
             clearSelection?()
             returnToLatest?()
@@ -516,6 +530,7 @@ final class TerminalSession {
     func receiveRendererReply(_ bytes: ArraySlice<UInt8>) { rendererReplyCount += bytes.count }
     private func syncInputAvailability() {
         let current = canInput
+        if !current { photos.cancel(interrupted: true) }
         guard current != lastCanInput else { return }
         lastCanInput = current
         onCanInputChange?(current)
