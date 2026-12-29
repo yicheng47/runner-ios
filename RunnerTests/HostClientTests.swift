@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os
 import Testing
 @testable import Runner
 
@@ -636,6 +637,32 @@ struct HostClientTests {
         #expect(await route.connections.count == 1)
         await client.stop(); await run.value
     }
+    @Test func blockedWriterDropsCancelledScrollBeforeNextKey() async throws {
+        let route = try VectorRoute(welcome: fullWelcome), events = ClientEvents()
+        let client = HostClient(route: route, pairingEntropy: entropy(), requestTimeout: 5)
+        let run = try await start(client, events: events)
+        await route.blockOutgoing()
+        let paste = await client.submit { .input(.init(id: $0, session: "s", data: .init(Data("paste".utf8)))) }
+        for _ in 0..<200 where await route.blockedOutgoingCount == 0 { try await Task.sleep(for: .milliseconds(2)) }
+        #expect(await route.blockedOutgoingCount == 1)
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        let expired = await client.submitScroll(ScrollDispatch(cancelled: cancelled, deadline: .now - .seconds(1))) {
+            .input(.init(id: $0, session: "s", data: .init(Data("expired".utf8))))
+        }
+        #expect(await client.queuedMessageCount == 0)
+        let wheel = await client.submitScroll(ScrollDispatch(cancelled: cancelled, deadline: .now + .seconds(5))) {
+            .input(.init(id: $0, session: "s", data: .init(Data("wheel".utf8))))
+        }
+        #expect(await client.queuedMessageCount == 1)
+        cancelled.withLock { $0 = true }
+        let enter = await client.submit { .input(.init(id: $0, session: "s", data: .init(Data([13])))) }
+        await route.unblockOutgoing()
+        _ = try await (paste.value, expired.value, wheel.value, enter.value)
+        let inputs = await route.requests.compactMap { if case .input(let req) = $0 { req.data.data } else { nil as Data? } }
+        #expect(inputs == [Data("paste".utf8), Data([13])])
+        await client.stop(); await run.value
+    }
+
     @Test func submittedInputReachesTheWireInOrderBeforeAnyReply() async throws {
         let route = try VectorRoute(welcome: fullWelcome, responds: false), events = ClientEvents()
         let client = HostClient(route: route, pairingEntropy: entropy(), requestTimeout: 5)

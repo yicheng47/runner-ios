@@ -18,7 +18,7 @@ enum TerminalKeyLayer: CaseIterable {
     }
 }
 
-struct TerminalInputModes {
+struct TerminalInputModes: Equatable {
     private enum MouseFormat: Int { case legacy = 0, utf8 = 1005, sgr = 1006, urxvt = 1015, pixels = 1016 }
     private(set) var applicationCursor = false
     private(set) var bracketedPaste = false
@@ -29,7 +29,18 @@ struct TerminalInputModes {
     private var mouseFormat = MouseFormat.legacy
     private var pressOnly: Bool { mouseTrackingMode == 9 }
 
+    private var revision: UInt64 = 0
+
+    func scrollRoute(canInput: Bool) -> TerminalScrollRoute {
+        guard canInput else { return .history }
+        if mouseReporting { return .wheel }
+        return altScreen && alternateScroll ? .arrows : .history
+    }
+
     mutating func set(_ mode: Int, enabled: Bool) {
+        // A mode can change and change back within one chunk of terminal output.
+        let previous = self
+        defer { if self != previous { revision &+= 1 } }
         switch mode {
         case 1: applicationCursor = enabled
         case 47, 1047, 1049: altScreen = enabled
