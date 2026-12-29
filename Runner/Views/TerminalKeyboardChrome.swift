@@ -521,28 +521,62 @@ struct TerminalPhotoReview: View {
                 Text(draft.items.count == 1 ? AppLocale.string("1 photo · \(PreparedPhoto.size(draft.total))") :
                      AppLocale.string("\(draft.items.count) photos · \(PreparedPhoto.size(draft.total))"))
                     .foregroundStyle(Palette.secondary).fixedSize(horizontal: true, vertical: false)
-            }.font(.subheadline)
+            }.font(.subheadline).dynamicTypeSize(...DynamicTypeSize.accessibility1)
             PhotoTray(draft: draft, sources: eligible ? sources : nil)
             if unsupported { Text("Update Runner on this computer to paste photos.").font(.caption) }
             PhotoTransferStatus(draft: draft, terminal: true)
             if !draft.locked {
-                HStack(spacing: 8) {
-                    Button("Cancel") { draft.discard() }.foregroundStyle(Palette.secondary).frame(minHeight: 44)
-                    Spacer(minLength: 0)
-                    if !draft.unconfirmed {
-                        Text("No automatic Return").font(.caption).foregroundStyle(Palette.secondary)
-                        Button(action: paste) {
-                            Text(draft.failure == nil ? AppLocale.string("Paste photos") : AppLocale.string("Retry"))
-                                .font(.subheadline.bold()).foregroundStyle(Palette.accentInk)
-                                .padding(.horizontal, 14).frame(minHeight: 36)
-                                .background(Palette.accent, in: Capsule()).frame(minHeight: 44)
-                        }.disabled(!eligible || !draft.ready).opacity(eligible && draft.ready ? 1 : 0.45)
-                            .accessibilityIdentifier("terminal.photos.paste")
-                    }
-                }.buttonStyle(.plain)
+                actions.buttonStyle(.plain).fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 8).background(Palette.panel)
         .accessibilityElement(children: .contain).accessibilityLabel("Review photos")
+    }
+
+    @ViewBuilder private var actions: some View {
+        let cancel = Button { draft.discard() } label: {
+            Text("Cancel").foregroundStyle(Palette.secondary).lineLimit(1)
+                .frame(minWidth: 44, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("terminal.photos.cancel")
+
+        if draft.unconfirmed {
+            cancel
+        } else {
+            let hint = Text("No automatic Return").font(.caption).foregroundStyle(Palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("terminal.photos.hint")
+            let canPaste = eligible && draft.ready
+            let pasteButton = Button(action: paste) {
+                Text(draft.failure == nil ? AppLocale.string("Paste photos") : AppLocale.string("Retry"))
+                    .font(.subheadline.bold()).foregroundStyle(Palette.accentInk).lineLimit(1)
+                    .padding(.horizontal, 14).padding(.vertical, 6).frame(minHeight: 36)
+                    .background(Palette.accent, in: Capsule())
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .disabled(!canPaste).opacity(canPaste ? 1 : 0.45)
+            .accessibilityIdentifier("terminal.photos.paste")
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    cancel
+                    Spacer(minLength: 0)
+                    hint
+                    pasteButton
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    hint
+                    let buttons = HStack(spacing: 8) {
+                        cancel
+                        Spacer(minLength: 0)
+                        pasteButton
+                    }
+                    ViewThatFits(in: .horizontal) {
+                        buttons
+                        buttons.dynamicTypeSize(...DynamicTypeSize.accessibility2).minimumScaleFactor(0.75)
+                    }
+                }
+            }
+        }
     }
 }

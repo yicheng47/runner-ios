@@ -451,6 +451,74 @@ import UIKit
         }
     }
 
+    @Test func photoReviewActionsFit() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousKey = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            previousKey?.makeKey()
+        }
+        let draft = try await PhotoTests().prepared(1)
+        var pastes = 0
+        let sizes: [(CGFloat, DynamicTypeSize)] = [
+            (402, .large), (402, .xxLarge), (375, .large), (375, .xxxLarge), (375, .accessibility5)
+        ]
+        for locale in [Self.en, Self.zhHans] {
+            try await AppLocale.$override.withValue(locale) {
+                for (width, size) in sizes {
+                    window.frame = CGRect(x: 0, y: 0, width: width, height: 667)
+                    window.rootViewController = UIHostingController(rootView:
+                        TerminalPhotoReview(draft: draft, sources: PhotoSources(), destination: "Mac · Shell",
+                                            eligible: true, unsupported: false) { pastes += 1 }
+                            .environment(\.locale, locale)
+                            .environment(\.dynamicTypeSize, size)
+                    )
+                    await pump(window)
+                    let cancel = try #require(findA11y(identifier: "terminal.photos.cancel", in: window))
+                    let paste = try #require(findA11y(identifier: "terminal.photos.paste", in: window))
+                    let hint = try #require(findA11y(identifier: "terminal.photos.hint", in: window))
+                    let left = frame(of: cancel, in: window)
+                    let right = frame(of: paste, in: window)
+                    let caption = frame(of: hint, in: window)
+                    #expect(paste.accessibilityLabel == AppLocale.string("Paste photos"))
+                    #expect(min(left.width, left.height, right.width, right.height) >= 43.5)
+                    #expect(left.minX >= 0 && left.maxX < right.minX && right.maxX <= width)
+                    #expect(abs(left.midY - right.midY) < 1)
+                    if !size.isAccessibilitySize { #expect(right.height <= 44.5) }
+                    if size == .large {
+                        #expect(caption.minX > left.maxX && caption.maxX < right.minX)
+                    } else if locale == Self.en {
+                        #expect(caption.maxY <= min(left.minY, right.minY))
+                        let label = UIHostingController(rootView: Text("Paste photos").font(.subheadline.bold())
+                            .dynamicTypeSize(min(size, .accessibility2)))
+                        #expect(right.width >= label.sizeThatFits(in: window.bounds.size).width + 27)
+                    }
+                    #expect(paste.accessibilityActivate())
+                }
+            }
+        }
+        #expect(pastes == sizes.count * 2)
+        _ = await PhotoTests().paste(draft, TestPhotoChannel(.reject))
+        await pump(window)
+        let retry = try #require(findA11y(identifier: "terminal.photos.paste", in: window))
+        #expect(retry.accessibilityLabel == AppLocale.string("Retry"))
+        #expect(retry.accessibilityActivate())
+        #expect(pastes == sizes.count * 2 + 1)
+        _ = await PhotoTests().paste(draft, TestPhotoChannel(.timeout))
+        await pump(window)
+        #expect(findA11y(identifier: "terminal.photos.paste", in: window) == nil)
+        #expect(findA11y(identifier: "terminal.photos.hint", in: window) == nil)
+        let cancel = try #require(findA11y(identifier: "terminal.photos.cancel", in: window))
+        #expect(cancel.accessibilityActivate())
+        #expect(draft.items.isEmpty)
+        draft.add([PhotoInput(name: "unreadable") { nil }])
+        await pump(window)
+        let disabled = try #require(findA11y(identifier: "terminal.photos.paste", in: window))
+        #expect(disabled.accessibilityTraits.contains(.notEnabled))
+    }
+
     @Test func narrowScreenLongNameThemesLocalesAndLargeTextKeepActionVisible() async throws {
         UIView.setAnimationsEnabled(false)
         defer { UIView.setAnimationsEnabled(true) }
