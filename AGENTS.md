@@ -28,6 +28,7 @@ Keep end-to-end encryption in `runnerd` and this app so no relay can read sessio
 - `Runner/Views/`: SwiftUI screens, onboarding/pairing, Sessions sidebar, Mission Feed, Computers/routes, and live terminal views.
 - `RunnerTests/`: Swift Testing and XCTest suites using mock connections and shared companion protocol fixtures.
 - `project.yml`, `Makefile`, `scripts/`: XcodeGen definition, build/test/simulator targets, fixture importer, and TestFlight release script.
+- `.agents/skills/`: repo skills (symlinked at `.claude/skills`), including the [release skill](.agents/skills/release/SKILL.md) for TestFlight uploads and release notes.
 
 ## Development Commands
 
@@ -37,7 +38,7 @@ Keep end-to-end encryption in `runnerd` and this app so no relay can read sessio
 - `make test`: run `RunnerTests` on an iOS Simulator (override device with `SIM="iPhone 17 Pro"`).
 - `make sim`: build Debug, install on the iOS Simulator, and launch (`SIM="iPhone 17 Pro"`).
 - `make device`: build, install, and launch on a physical iPhone (maintainer only; never run by crews).
-- `make archive` / `make upload`: Release archive and App Store Connect / TestFlight upload (maintainer only; never run by crews without explicit authorization).
+- `make archive` / `make upload`: Release archive and App Store Connect / TestFlight upload (maintainer only; never run by crews without explicit authorization). Release uploads and TestFlight/WeChat release notes follow the [release skill](.agents/skills/release/SKILL.md) (keep WeChat user group notes concise — state what updated, not how it behaves — and save drafts under `~/repos/yicheng47/social/runner/releases/ios-<version>-<build>/`).
 - `make clean`: remove local `./build` DerivedData.
 
 ## Test Scope & Live Simulator QA
