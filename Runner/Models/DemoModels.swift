@@ -303,6 +303,7 @@ enum SettingsPage: String, Hashable {
     case appearance = "Appearance"
     case terminal = "Terminal"
     case language = "Language"
+    case privacy = "Privacy"
     case about = "About"
     case font = "Font"
     case keyRow = "Key row"
@@ -315,6 +316,7 @@ enum SettingsPage: String, Hashable {
         case .appearance: AppLocale.string("Appearance")
         case .terminal: AppLocale.string("Terminal")
         case .language: AppLocale.string("Language")
+        case .privacy: AppLocale.string("Privacy")
         case .about: AppLocale.string("About")
         case .font: AppLocale.string("Font")
         case .keyRow: AppLocale.string("Key row")

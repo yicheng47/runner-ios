@@ -655,6 +655,7 @@ struct SettingsRedesignTests {
                         && findA11y(identifier: "settings.appearance", in: window) != nil
                         && findA11y(identifier: "settings.terminal", in: window) != nil
                         && findA11y(identifier: "settings.language", in: window) != nil
+                        && findA11y(identifier: "settings.privacy", in: window) != nil
                         && findA11y(identifier: "settings.about", in: window) != nil
                         && findA11y(identifier: "settings.help", in: window) != nil
                 }, "Expected all Settings rows in \(scenario.identifier) / \(scenario.language.rawValue)")
@@ -663,6 +664,7 @@ struct SettingsRedesignTests {
                 let appearance = try #require(findA11y(identifier: "settings.appearance", in: window))
                 let terminal = try #require(findA11y(identifier: "settings.terminal", in: window))
                 let language = try #require(findA11y(identifier: "settings.language", in: window))
+                let privacy = try #require(findA11y(identifier: "settings.privacy", in: window))
                 let about = try #require(findA11y(identifier: "settings.about", in: window))
                 let help = try #require(findA11y(identifier: "settings.help", in: window))
 
@@ -670,17 +672,21 @@ struct SettingsRedesignTests {
                 let appearanceFrame = frame(of: appearance)
                 let terminalFrame = frame(of: terminal)
                 let languageFrame = frame(of: language)
+                let privacyFrame = frame(of: privacy)
                 let aboutFrame = frame(of: about)
                 let helpFrame = frame(of: help)
 
-                // Exact order: Computers -> Appearance -> Terminal -> Language (same panel), then About -> Help.
                 #expect(computersFrame.maxY <= appearanceFrame.minY + 1)
                 #expect(appearanceFrame.maxY <= terminalFrame.minY + 1)
                 #expect(terminalFrame.maxY <= languageFrame.minY + 1)
                 let terminalToLanguageGap = languageFrame.minY - terminalFrame.maxY
-                let languageToAboutGap = aboutFrame.minY - languageFrame.maxY
+                let languageToPrivacyGap = privacyFrame.minY - languageFrame.maxY
                 #expect(terminalToLanguageGap >= -1 && terminalToLanguageGap <= 3, "Language should sit directly below Terminal inside the middle panel, gap=\(terminalToLanguageGap)")
-                #expect(languageToAboutGap >= 14, "Language should sit above the 18 pt gap before About, gap=\(languageToAboutGap)")
+                #expect(languageToPrivacyGap >= 14)
+                #expect((-1...3).contains(aboutFrame.minY - privacyFrame.maxY))
+                #expect(privacyFrame.minX >= 0 && privacyFrame.maxX <= 375.5)
+                #expect(privacy.accessibilityLabel?.contains(SettingsPage.privacy.title) == true)
+                #expect(privacy.accessibilityLabel?.contains(AppLocale.string("Dev build · Heartbeat off")) == true)
                 #expect(aboutFrame.maxY <= helpFrame.minY + 1)
 
                 // No horizontal clipping at 375 pt.

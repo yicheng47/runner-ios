@@ -26,6 +26,9 @@ settings:
     MARKETING_VERSION: "0.1.0"
     # The upload script overrides this number for TestFlight.
     CURRENT_PROJECT_VERSION: "1"
+    RUNNER_BUILD_STAMP: ""
+    RUNNER_RELEASE_CHANNEL: ""
+    RUNNER_HEARTBEAT_APPROVED: "NO"
     SWIFT_VERSION: "6.0"
 
 targets:
@@ -45,6 +48,9 @@ targets:
         CFBundleDisplayName: Runner
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        RunnerBuildStamp: $(RUNNER_BUILD_STAMP)
+        RunnerReleaseChannel: $(RUNNER_RELEASE_CHANNEL)
+        RunnerHeartbeatApproved: $(RUNNER_HEARTBEAT_APPROVED)
         CFBundleURLTypes:
           - CFBundleURLName: com.wycstudios.runner.ios.pair
             CFBundleURLSchemes:

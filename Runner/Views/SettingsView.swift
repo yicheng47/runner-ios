@@ -100,6 +100,14 @@ struct SettingsView: View {
                 .padding(.top, 18)
 
                 Panel(cornerRadius: 14) {
+                    NavigationLink(value: AppDestination.settingsPage(.privacy)) {
+                        SettingsRow(title: SettingsPage.privacy.title, detail: privacySummary, symbol: "shield")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("settings.privacy")
+
+                    SettingsSeparator()
+
                     NavigationLink(value: AppDestination.settingsPage(.about)) {
                         SettingsRow(title: AppLocale.string("About"), detail: AppVersionInfo.shortLabel(), symbol: "info.circle")
                     }
@@ -125,6 +133,15 @@ struct SettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarAppearanceSync()
     }
+
+    private var privacySummary: String {
+        guard store.telemetry.enabled else { return AppLocale.string("Anonymous heartbeat off") }
+        return switch store.telemetry.build.delivery {
+        case .enabled: AppLocale.string("Anonymous heartbeat on")
+        case .development: AppLocale.string("Dev build · Heartbeat off")
+        case .unavailable: AppLocale.string("Heartbeat disabled in this build")
+        }
+    }
 }
 
 struct SettingsDetailView: View {
@@ -148,6 +165,7 @@ struct SettingsDetailView: View {
                     case .appearance: AppearanceSettingsView()
                     case .terminal: TerminalSettingsView()
                     case .language: LanguageSettingsView()
+                    case .privacy: PrivacySettingsView(telemetry: store.telemetry)
                     case .about: AboutSettingsView()
                     case .font: FontSettingsView()
                     case .keyRow: KeyRowSettingsView()

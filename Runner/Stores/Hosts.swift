@@ -292,6 +292,7 @@ final class Hosts {
     private(set) var hasLoadedDirectory = false
     private(set) var leftAccountHostIDs: Set<HostID> = []
     let account: AccountStore
+    let telemetry: TelemetryStore
     private(set) var sessionsHost: HostID?
     private var pendingLegacySessionsHost: String?
     private var sessionsHostName: String?
@@ -444,6 +445,7 @@ final class Hosts {
             service: service,
             keychain: KeychainStore(),
             account: nil,
+            telemetry: .live(),
             localDirectoryStore: .file(at: LocalComputerStore.defaultURL()),
             connectionFactory: nil,
             idleTimerHandler: nil,
@@ -458,6 +460,7 @@ final class Hosts {
         service: AccountService = AccountService(),
         keychain: KeychainStore = KeychainStore(),
         account: AccountStore? = nil,
+        telemetry: TelemetryStore = TelemetryStore(),
         localDirectoryStore: LocalComputerStore,
         connectionFactory: ((AccountComputer, String) -> any CompanionConnection)? = nil,
         idleTimerHandler: (@MainActor (Bool) -> Void)? = nil,
@@ -469,6 +472,7 @@ final class Hosts {
         syncsAppLocale: Bool? = nil
     ) {
         self.defaults = defaults
+        self.telemetry = telemetry
         let resolvedSyncsAppLocale = syncsAppLocale ?? (defaults === UserDefaults.standard)
         self.syncsAppLocale = resolvedSyncsAppLocale
         self.language = defaults.string(forKey: Self.appLanguageKey).flatMap(AppLanguage.init(rawValue:)) ?? .system
@@ -563,6 +567,7 @@ final class Hosts {
         }
         if needsSave { saveAppearance() }
         seedLocalComputersIfNeeded()
+        telemetry.routes = { [weak self] in self?.heartbeatRoutes() ?? .init() }
     }
 
     nonisolated private static func livePathStream() -> AsyncStream<NetworkPathSnapshot> {
@@ -716,12 +721,33 @@ final class Hosts {
     func availableRoutes(for id: HostID) -> [RouteKind] {
         localDirectory.configuredRoutes(for: id.rawValue, hasUsableRelay: hasUsableRelay(for: id.rawValue))
     }
-    func effectiveRoutes(for id: HostID) -> [RouteKind] {
+    func effectiveRoutes(for id: HostID, includeColdStartRelay: Bool = false) -> [RouteKind] {
         localDirectory.effectiveRoutes(
             for: id.rawValue,
             globalOrder: defaultRouteOrder,
-            hasUsableRelay: hasUsableRelay(for: id.rawValue)
+            hasUsableRelay: includeColdStartRelay ? dialRelayHostID(for: id.rawValue) != nil : hasUsableRelay(for: id.rawValue)
         )
+    }
+    private func heartbeatRoutes() -> TelemetryStore.Routes {
+        var routes = TelemetryStore.Routes()
+        var paired = Set<String>()
+        for host in computers where host.pairing != nil {
+            paired.insert(host.computer.fingerprint)
+            if host.state == .connected, let route = host.activeRoute {
+                routes.connected.insert(route)
+            }
+        }
+        // A relay-only pairing remains local while signed out or using a different account origin.
+        for fingerprint in localDirectory.computers.keys where !paired.contains(fingerprint) {
+            guard !pendingOrphanDeletes.contains(fingerprint),
+                  (try? account.keychain.computer(fingerprint: fingerprint)) != nil else { continue }
+            paired.insert(fingerprint)
+        }
+        routes.paired = !paired.isEmpty
+        for fingerprint in paired {
+            routes.enabled.formUnion(effectiveRoutes(for: HostID(rawValue: fingerprint), includeColdStartRelay: true))
+        }
+        return routes
     }
     func routeOrder(for id: HostID) -> [RouteKind] {
         let policy = localDirectory.computers[id.rawValue]?.routeOverride
@@ -2434,6 +2460,8 @@ final class Hosts {
         activePairingStore = nil
         store.onPairingFinished = nil
         if succeeded {
+            // A link can pair a second computer that reconciliation immediately retires.
+            if let route = store.activeRoute { telemetry.record(route) }
             let hadOpenHost = openSessionsHost != nil
             let wasRepairingOpen = repairingSessionsHost == id
             let listedRelayID = computers.first(where: { $0.computer.fingerprint == id.rawValue })?.computer.relayHostID
@@ -3271,6 +3299,9 @@ extension Hosts {
     private func routeConnected(_ host: HostStore, endpoint: DirectEndpoint?) {
         let id = HostID(rawValue: host.computer.id)
         guard id == openSessionsHost, host === computer(id) else { return }
+        if host.pairing != nil, host.state == .connected, let route = host.activeRoute {
+            telemetry.record(route)
+        }
         if let route = host.activeRoute, route != .relay {
             let key = DirectRouteKey(hostID: id, route: route)
             if let endpoint, endpoint == savedEndpoint(key) {

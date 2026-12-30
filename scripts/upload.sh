@@ -10,6 +10,9 @@ version=$(sed -nE 's/^ *MARKETING_VERSION: "?([^"]+)"?$/\1/p' project.yml)
 
 xcodegen generate --quiet
 
+stamp=
+channel=
+heartbeat=NO
 if [ -z "${ARCHIVE_ONLY:-}" ]; then
     git fetch --quiet --tags origin main
     [ "$(git branch --show-current)" = main ] || { echo "Upload from main." >&2; exit 1; }
@@ -17,6 +20,10 @@ if [ -z "${ARCHIVE_ONLY:-}" ]; then
     [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || { echo "main doesn't match origin/main." >&2; exit 1; }
     existing=$(git tag --points-at HEAD --list "ios/$version-*")
     [ -z "$existing" ] || { echo "HEAD is already uploaded as $existing." >&2; exit 1; }
+    stamp=$(date -u +%Y%m%d.%H%M)
+    channel=production
+    # Approve only after the iOS contract, guide and store disclosures are verified.
+    if [ "${RUNNER_HEARTBEAT_APPROVED:-}" = YES ]; then heartbeat=YES; fi
 fi
 
 last=$(git tag --list "ios/$version-*" | sed "s|^ios/$version-||" | grep -E '^[0-9]+$' | sort -n | tail -1 || true)
@@ -31,7 +38,9 @@ archive="$HOME/Library/Developer/Xcode/Archives/$(date +%F)/Runner $version ($bu
 echo "Archiving $version ($build) from $(git rev-parse --short HEAD)"
 xcodebuild -project Runner.xcodeproj -scheme Runner -configuration Release \
     -destination 'generic/platform=iOS' -derivedDataPath ./build -archivePath "$archive" \
-    -allowProvisioningUpdates CURRENT_PROJECT_VERSION="$build" archive 2>&1 | grep -E "error:|warning:|ARCHIVE"
+    -allowProvisioningUpdates CURRENT_PROJECT_VERSION="$build" RUNNER_BUILD_STAMP="$stamp" \
+    RUNNER_RELEASE_CHANNEL="$channel" RUNNER_HEARTBEAT_APPROVED="$heartbeat" \
+    archive 2>&1 | grep -E "error:|warning:|ARCHIVE"
 
 if [ -n "${ARCHIVE_ONLY:-}" ]; then
     echo "Archived $archive"

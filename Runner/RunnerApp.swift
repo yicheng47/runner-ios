@@ -53,6 +53,7 @@ struct SceneLifecycle {
             }
         }
         store.setSceneActive(value == .active)
+        store.telemetry.setForeground(value == .active)
     }
 }
 

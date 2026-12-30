@@ -46,6 +46,7 @@ extension KeychainStore {
     init(
         _ computers: [Computer],
         defaults: UserDefaults? = nil,
+        telemetry: TelemetryStore = TelemetryStore(),
         now: Date = Date(),
         connection: (Computer) -> MockConnection = { MockConnection(overview: $0.overview, feeds: $0.feeds, features: $0.features) },
         pathUpdates: (@Sendable () -> AsyncStream<NetworkPathSnapshot>)? = nil,
@@ -75,7 +76,7 @@ extension KeychainStore {
         MockDirectory.serve(directory, at: name)
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [MockDirectory.self]
         hosts = Hosts(defaults: defaults ?? UserDefaults(suiteName: name)!, service: AccountService(origin: URL(string: "https://\(name).test")!, session: URLSession(configuration: config)),
-                      keychain: keychain, connectionFactory: { info, _ in table[info.id]! }, pathUpdates: pathUpdates, directRouteProbe: directRouteProbe, syncsAppLocale: syncsAppLocale)
+                      keychain: keychain, telemetry: telemetry, connectionFactory: { info, _ in table[info.id]! }, pathUpdates: pathUpdates, directRouteProbe: directRouteProbe, syncsAppLocale: syncsAppLocale)
         self.computers = computers; self.keychain = keychain; domain = name; self.directory = directory; connections = table
     }
     func connection(_ id: HostID) -> MockConnection { connections[id.rawValue]! }
@@ -208,6 +209,7 @@ extension Hosts {
         service: AccountService = AccountService(),
         keychain: KeychainStore = KeychainStore(),
         account: AccountStore? = nil,
+        telemetry: TelemetryStore = TelemetryStore(),
         connectionFactory: ((AccountComputer, String) -> any CompanionConnection)? = nil,
         idleTimerHandler: (@MainActor (Bool) -> Void)? = nil,
         pathUpdates: (@Sendable () -> AsyncStream<NetworkPathSnapshot>)? = nil,
@@ -220,6 +222,7 @@ extension Hosts {
             service: service,
             keychain: keychain,
             account: account,
+            telemetry: telemetry,
             localDirectoryStore: .testIsolated(for: defaults),
             connectionFactory: connectionFactory,
             idleTimerHandler: idleTimerHandler,

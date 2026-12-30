@@ -10,6 +10,14 @@
 
 You can also sign in to find computers through Runner Hub and connect through Runner Relay. Each computer has its own pairing and route preferences. The phone and computer encrypt session traffic end to end.
 
+## Privacy
+
+**Settings → Privacy** controls the anonymous daily heartbeat. The preference starts on. Eligible builds can send a heartbeat on the first foreground entry, even before pairing, and at most once successfully per UTC day. Reset replaces the random Install ID. Turning the switch off cancels delivery and clears the ID and local route history. Turning it back on creates a fresh ID.
+
+The [payload](Runner/Services/Heartbeat.swift) contains the Install ID, app version, build stamp, release channel, platform, CPU architecture, whether any computer is paired, and the types of routes enabled and used in the last seven days. Only authenticated connections count as usage. The [privacy guide](https://runnersh.dev/docs/guides/privacy/) describes how Runner handles heartbeat data.
+
+Delivery is disabled by default in the distribution script. Before setting `RUNNER_HEARTBEAT_APPROVED=YES` for an upload, confirm support for `ios` with the `production` channel, update the guide to cover iPhone, and reconcile the [privacy manifest](Runner/PrivacyInfo.xcprivacy) with the App Store disclosures. Debug, Simulator and unstamped builds never send.
+
 ## Build and test
 
 The app targets iPhone with iOS 18 or later. Use Xcode 26 or newer with an iPhone simulator runtime and [XcodeGen](https://github.com/yonaskolb/XcodeGen). The first build downloads the Swift packages and the prebuilt Ghostty framework.

@@ -106,6 +106,12 @@ struct KeychainStore {
     }
     func deleteComputer(fingerprint: String) throws { try delete(account: "computer.\(fingerprint)") }
 
+    func heartbeatBinding() throws -> Data? { try read(account: "heartbeatBinding") }
+    func setHeartbeatBinding(_ digest: Data?) throws {
+        if let digest { try write(digest, account: "heartbeatBinding") }
+        else { try delete(account: "heartbeatBinding") }
+    }
+
     private func query(account: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
          kSecAttrAccount as String: account, kSecAttrSynchronizable as String: false]

@@ -1,6 +1,7 @@
 import SwiftUI
 
 enum AppLinks {
+    static let privacy = URL(string: "https://runnersh.dev/docs/guides/privacy/")!
     static let help = URL(string: "https://github.com/yicheng47/runner#community")!
     static let desktopRepo = URL(string: "https://github.com/yicheng47/runner")!
 }
